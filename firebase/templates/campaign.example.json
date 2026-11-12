@@ -1,0 +1,8 @@
+{
+  "title": "Títol aprovat de la campanya",
+  "location": "Ubicació aprovada al campus",
+  "startAt": "Substitueix aquest text per un camp timestamp a Firestore",
+  "endAt": "Substitueix aquest text per un camp timestamp posterior a startAt",
+  "slots": ["10:00", "10:30", "11:00"],
+  "published": false
+}

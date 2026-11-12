@@ -7,3 +7,13 @@ tmp/
 *.iml
 *.hprof
 output/*.zip
+google-services.json
+app/google-services.json
+firebase-debug*.log
+firestore-debug.log
+ui-debug.log
+.firebase/
+node_modules/
+*service-account*.json
+output/*.local.html
+output/*.local.txt

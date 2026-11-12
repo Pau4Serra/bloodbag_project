@@ -11,6 +11,9 @@ class LeagueEngineTest {
     @Test fun `institutional email validates exact domain`() {
         assertTrue(LeagueEngine.validInstitutionalEmail("pau@tecnocampus.cat"))
         assertTrue(LeagueEngine.validInstitutionalEmail(" Pau@TecnoCampus.cat "))
+        assertTrue(LeagueEngine.validInstitutionalEmail("pserrac@edu.tecnocampus.cat"))
+        assertFalse(LeagueEngine.validInstitutionalEmail("pau@edu.tecnocampus.cat.evil.com"))
+        assertFalse(LeagueEngine.validInstitutionalEmail("pau@gmail.com"))
         assertFalse(LeagueEngine.validInstitutionalEmail("pau@tecnocampus.cat.evil.com"))
         assertFalse(LeagueEngine.validInstitutionalEmail("@tecnocampus.cat"))
         assertFalse(LeagueEngine.validInstitutionalEmail("p au@tecnocampus.cat"))

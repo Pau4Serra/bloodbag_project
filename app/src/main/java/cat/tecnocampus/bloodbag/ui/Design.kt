@@ -1,6 +1,7 @@
 package cat.tecnocampus.bloodbag.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -19,28 +20,52 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cat.tecnocampus.bloodbag.R
 
-val Red = Color(0xFFBD0034)
-val Burgundy = Color(0xFF580E26)
-val Gold = Color(0xFFD39700)
-val Ink = Color(0xFF242322)
-val Muted = Color(0xFF76736F)
-val Paper = Color(0xFFFAF9F6)
-val Line = Color(0xFFEAE7E1)
-val Blush = Color(0xFFFAEAF0)
+// The official website's digital ochre; the printed manual specifies Pantone 131.
+val CampusGold = Color(0xFFF5AF03)
+val CampusBlack = Color(0xFF1F1E21)
+val CampusAccent = Color(0xFF795600) // Accessible text on white / pale ochre.
+val Ink = CampusBlack
+val Muted = Color(0xFF626166)
+val Paper = Color(0xFFF7F7F5)
+val CanvasGray = Color(0xFFEEEEEB)
+val Line = Color(0xFFDDDDDA)
+val CampusTint = Color(0xFFFFF4D6)
+val HeroMuted = Color(0xFFD9D8D4)
+val DonationRed = Color(0xFFB5243E)
 val Green = Color(0xFF297664)
 val Mint = Color(0xFFEDF5EF)
 
 @Composable fun BloodbagTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = lightColorScheme(primary = Red, onPrimary = Color.White, secondary = Gold,
+    MaterialTheme(colorScheme = lightColorScheme(primary = CampusAccent, onPrimary = Color.White,
+        primaryContainer = CampusGold, onPrimaryContainer = Ink,
+        secondary = CampusBlack, onSecondary = Color.White,
+        secondaryContainer = CampusTint, onSecondaryContainer = Ink,
+        tertiary = DonationRed, onTertiary = Color.White,
+        error = DonationRed, onError = Color.White,
         background = Paper, surface = Color.White, onSurface = Ink, onBackground = Ink,
-        surfaceVariant = Color(0xFFF1EEE8), surfaceContainer = Paper,
-        surfaceContainerHigh = Paper, surfaceContainerHighest = Color(0xFFF1EEE8),
-        outline = Line), typography = Typography(bodyLarge = TextStyle(fontSize = 14.sp)), content = content)
+        onSurfaceVariant = Muted, surfaceVariant = CanvasGray, surfaceContainer = Paper,
+        surfaceContainerLow = Color.White, surfaceContainerHigh = Paper,
+        surfaceContainerHighest = CanvasGray, outline = Muted, outlineVariant = Line),
+        typography = Typography(
+            displaySmall = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Light, fontSize = 36.sp, lineHeight = 40.sp),
+            headlineLarge = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Light, fontSize = 32.sp, lineHeight = 37.sp),
+            headlineSmall = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Medium, fontSize = 24.sp, lineHeight = 29.sp),
+            titleLarge = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Medium, fontSize = 22.sp),
+            bodyLarge = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 14.sp, lineHeight = 21.sp),
+            bodyMedium = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 13.sp, lineHeight = 20.sp),
+            labelLarge = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Medium, fontSize = 14.sp)
+        ), shapes = Shapes(small = RoundedCornerShape(6.dp), medium = RoundedCornerShape(10.dp), large = RoundedCornerShape(14.dp)),
+        content = content)
 }
 
 enum class Symbol { Home, Trophy, Drop, User, Arrow, Calendar, Pin, Check, Heart, Share, Code, Info, Chevron, Medal, Close, Bell }
@@ -73,39 +98,49 @@ enum class Symbol { Home, Trophy, Drop, User, Arrow, Calendar, Pin, Check, Heart
 }
 
 @Composable fun Brand(compact: Boolean = false) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Box(Modifier.size(if (compact) 38.dp else 46.dp).clip(RoundedCornerShape(13.dp)).background(Red), contentAlignment = Alignment.Center) {
-            Mark(Symbol.Drop, Color.White, Modifier.size(25.dp))
-        }
-        Column {
-            Text("bloodbag", fontSize = if (compact) 22.sp else 27.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-1).sp, color = Ink)
-            Text("PROJECT  /  TECNOCAMPUS", fontSize = 8.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp, color = Muted)
+    Column(verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 14.dp)) {
+        CampusLogo(Modifier.width(if (compact) 240.dp else 282.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            Mark(Symbol.Drop, DonationRed, Modifier.size(if (compact) 17.dp else 21.dp))
+            Text("bloodbag", fontSize = if (compact) 17.sp else 23.sp, fontWeight = FontWeight.Medium, letterSpacing = (-.5).sp, color = Ink)
+            Text("PROJECT", fontSize = 9.sp, letterSpacing = 1.4.sp, fontWeight = FontWeight.Medium, color = Muted)
         }
     }
 }
 
-@Composable fun Pill(text: String, background: Color = Blush, foreground: Color = Red) {
-    Text(text, Modifier.clip(RoundedCornerShape(50)).background(background).padding(horizontal = 10.dp, vertical = 5.dp), color = foreground, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+/** Official, unmodified university lockup. Padding keeps a clear area around it. */
+@Composable fun CampusLogo(modifier: Modifier = Modifier, vertical: Boolean = false) {
+    Image(painterResource(if (vertical) R.drawable.tecnocampus_upf else R.drawable.tecnocampus_upf_horizontal),
+        contentDescription = "TecnoCampus · Centre universitari adscrit a la Universitat Pompeu Fabra",
+        contentScale = ContentScale.Fit,
+        modifier = modifier.padding(8.dp).aspectRatio(if (vertical) 1789f / 1127f else 3450f / 653f))
+}
+
+@Composable fun Pill(text: String, background: Color = CampusTint, foreground: Color = CampusAccent) {
+    Text(text, Modifier.clip(RoundedCornerShape(4.dp)).background(background).padding(horizontal = 10.dp, vertical = 6.dp), color = foreground, fontSize = 10.sp, fontWeight = FontWeight.Medium, letterSpacing = .5.sp)
 }
 
 @Composable fun Panel(modifier: Modifier = Modifier, color: Color = Color.White, content: @Composable ColumnScope.() -> Unit) {
-    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(color).border(1.dp, if (color == Color.White) Line else color, RoundedCornerShape(22.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(color).border(1.dp, if (color == Color.White) Line else color, RoundedCornerShape(12.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
 }
 
-@Composable fun ActionButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, color: Color = Red, icon: Symbol = Symbol.Arrow) {
+@Composable fun ActionButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, color: Color = CampusGold, icon: Symbol = Symbol.Arrow) {
+    val foreground = if (color == CampusGold || color == Color.White || color == CampusTint) Ink else Color.White
     Button(onClick, modifier.fillMaxWidth().heightIn(min = 52.dp), enabled = enabled,
-        shape = RoundedCornerShape(14.dp), colors = ButtonDefaults.buttonColors(containerColor = color)) {
-        Text(text, Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.Bold)
-        Mark(icon, Color.White, Modifier.size(18.dp))
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
+        shape = RoundedCornerShape(8.dp), colors = ButtonDefaults.buttonColors(containerColor = color, contentColor = foreground)) {
+        Text(text, Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        Mark(icon, if (enabled) foreground else MaterialTheme.colorScheme.onSurface.copy(alpha = .38f), Modifier.size(18.dp))
     }
 }
 
 @Composable fun SectionTitle(title: String, action: String? = null, onAction: () -> Unit = {}) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f), fontSize = 19.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp)
+        Box(Modifier.width(3.dp).height(20.dp).background(CampusGold)); Spacer(Modifier.width(10.dp))
+        Text(title, Modifier.weight(1f), fontSize = 19.sp, fontWeight = FontWeight.Medium, letterSpacing = (-0.3).sp)
         if (action != null) TextButton(onAction, contentPadding = PaddingValues(horizontal = 4.dp)) {
             Text(action, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.width(4.dp)); Mark(Symbol.Chevron, Red, Modifier.size(12.dp))
+            Spacer(Modifier.width(4.dp)); Mark(Symbol.Chevron, CampusAccent, Modifier.size(12.dp))
         }
     }
 }
@@ -116,6 +151,19 @@ enum class Symbol { Home, Trophy, Drop, User, Arrow, Calendar, Pin, Check, Heart
     }
 }
 
+/** Give headings the full width on small screens and when system text is enlarged. */
+@Composable fun HeroMessage(title: String, modifier: Modifier = Modifier) {
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val showIllustration = maxWidth >= 285.dp && fontScale <= 1.15f
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title, Modifier.weight(1f), color = Color.White, fontSize = 32.sp,
+                lineHeight = 36.sp, fontWeight = FontWeight.Light, letterSpacing = (-.6).sp)
+            if (showIllustration) HeroArt(Modifier.width(108.dp).height(142.dp))
+        }
+    }
+}
+
 @Composable fun HeroArt(modifier: Modifier = Modifier) {
     Canvas(modifier) {
         val s = size.width / 180f
@@ -123,12 +171,12 @@ enum class Symbol { Home, Trophy, Drop, User, Arrow, Calendar, Pin, Check, Heart
             drawCircle(Color.White.copy(alpha = .06f), 79f, Offset(100f, 92f))
             drawCircle(Color.White.copy(alpha = .08f), 64f, Offset(100f, 92f), style = Stroke(1f))
             val drop = Path().apply { moveTo(100f, 23f); cubicTo(85f, 47f, 55f, 78f, 55f, 105f); cubicTo(55f, 165f, 145f, 165f, 145f, 105f); cubicTo(145f, 78f, 115f, 47f, 100f, 23f); close() }
-            drawPath(drop, Color(0xFFE6AC25))
+            drawPath(drop, CampusGold)
             val shine = Path().apply { moveTo(78f, 88f); quadraticTo(68f, 105f, 75f, 118f) }
             drawPath(shine, Color.White.copy(alpha = .5f), style = Stroke(5f, cap = StrokeCap.Round))
             val pulse = Path().apply { moveTo(35f, 107f); lineTo(77f, 107f); lineTo(87f, 92f); lineTo(99f, 122f); lineTo(112f, 100f); lineTo(120f, 107f); lineTo(163f, 107f) }
-            drawPath(pulse, Burgundy, style = Stroke(4f, cap = StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
-            drawCircle(Color(0xFFE6AC25), 4f, Offset(39f, 49f)); drawCircle(Color.White.copy(alpha = .6f), 3f, Offset(153f, 45f))
+            drawPath(pulse, CampusBlack, style = Stroke(4f, cap = StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
+            drawCircle(CampusGold, 4f, Offset(39f, 49f)); drawCircle(Color.White.copy(alpha = .6f), 3f, Offset(153f, 45f))
             drawLine(Color.White.copy(alpha = .5f), Offset(153f, 146f), Offset(163f, 146f), 2f)
             drawLine(Color.White.copy(alpha = .5f), Offset(158f, 141f), Offset(158f, 151f), 2f)
         }

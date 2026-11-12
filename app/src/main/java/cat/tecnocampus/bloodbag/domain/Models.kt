@@ -43,7 +43,7 @@ data class RankingEntry(val key: String, val name: String, val subtitle: String,
 data class ActionResult(val state: AppState, val message: String, val success: Boolean)
 
 object LeagueEngine {
-    fun validInstitutionalEmail(email: String): Boolean = Regex("^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@tecnocampus\\.cat$", RegexOption.IGNORE_CASE).matches(email.trim())
+    fun validInstitutionalEmail(email: String): Boolean = Regex("^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@(?:edu\\.)?tecnocampus\\.cat$", RegexOption.IGNORE_CASE).matches(email.trim())
 
     fun ranking(state: AppState, byClass: Boolean): List<RankingEntry> {
         val profile = state.profile ?: Profile()

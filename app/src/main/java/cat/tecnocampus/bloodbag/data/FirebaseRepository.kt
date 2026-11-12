@@ -1,0 +1,297 @@
+package cat.tecnocampus.bloodbag.data
+
+import android.annotation.SuppressLint
+import cat.tecnocampus.bloodbag.BuildConfig
+import cat.tecnocampus.bloodbag.domain.LeagueEngine
+import cat.tecnocampus.bloodbag.domain.Profile
+import cat.tecnocampus.bloodbag.domain.QrTokens
+import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseOptions
+import com.google.firebase.Timestamp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreSettings
+import com.google.firebase.firestore.ListenerRegistration
+import com.google.firebase.firestore.MemoryCacheSettings
+import com.google.firebase.firestore.Source
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.tasks.await
+import java.security.MessageDigest
+import java.util.Locale
+import java.security.SecureRandom
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+
+data class LiveDegree(val id: String, val name: String, val enrolled: Int)
+data class LiveMember(val uid: String, val degreeId: String, val classKey: String, val points: Int, val donationCount: Int)
+data class LiveCampaign(val id: String, val title: String, val location: String, val startAt: Timestamp, val endAt: Timestamp, val slots: List<String>, val published: Boolean = true)
+data class LiveStudent(val uid: String, val profile: Profile)
+data class ManagedReservation(val uid: String, val campaignId: String, val slot: String, val status: String)
+data class IssuedQr(val raw: String, val uid: String, val points: Int, val campaignId: String)
+data class CampaignDraft(val id: String?, val title: String, val location: String, val date: String, val slots: String, val published: Boolean) {
+    fun campaign(): LiveCampaign {
+        require(title.trim().length in 1..100 && location.trim().length in 1..160) { "Escriu un títol i un lloc vàlids." }
+        val day = runCatching { LocalDate.parse(date.trim()) }.getOrElse { error("La data ha de tenir el format AAAA-MM-DD.") }
+        val times = slots.split(',').map { it.trim() }.filter { it.isNotEmpty() }.distinct().sorted()
+        require(times.size in 1..24 && times.all { it.matches(Regex("^([01][0-9]|2[0-3]):[0-5][0-9]$")) }) { "Indica entre 1 i 24 franges HH:mm, separades per comes." }
+        val zone = ZoneId.of("Europe/Madrid")
+        val start = day.atTime(LocalTime.parse(times.first())).atZone(zone).toInstant()
+        val end = day.atTime(LocalTime.parse(times.last())).atZone(zone).toInstant().plusSeconds(1800)
+        require(!published || end.toEpochMilli() > System.currentTimeMillis()) { "La campanya publicada ha de ser vigent." }
+        return LiveCampaign(id ?: java.util.UUID.randomUUID().toString(),title.trim(),location.trim(),Timestamp(java.util.Date.from(start)),Timestamp(java.util.Date.from(end)),times,published)
+    }
+}
+data class LiveReservation(val campaignId: String, val slot: String, val status: String)
+data class LiveDonation(val campaignId: String, val points: Int, val createdAt: Timestamp?)
+data class FirebaseSnapshot(
+    val loading: Boolean = true,
+    val profile: Profile? = null,
+    val degrees: List<LiveDegree> = emptyList(),
+    val members: List<LiveMember> = emptyList(),
+    val campaigns: List<LiveCampaign> = emptyList(),
+    val reservation: LiveReservation? = null,
+    val donations: List<LiveDonation> = emptyList(),
+    val students: List<LiveStudent> = emptyList(),
+    val reservations: List<ManagedReservation> = emptyList(),
+    val error: String? = null
+)
+
+private object FirebaseConnections {
+    private val app = if (BuildConfig.DEBUG && BuildConfig.FIREBASE_EMULATORS) {
+        FirebaseApp.getApps(FirebaseApp.getInstance().applicationContext).firstOrNull { it.name == "bloodbag-emulator" }
+            ?: FirebaseApp.initializeApp(FirebaseApp.getInstance().applicationContext, FirebaseOptions.Builder()
+                .setProjectId("demo-bloodbag")
+                .setApplicationId(FirebaseApp.getInstance().options.applicationId)
+                .setApiKey("fake-api-key").build(), "bloodbag-emulator")
+    } else FirebaseApp.getInstance()
+    val auth: FirebaseAuth = FirebaseAuth.getInstance(app)
+    // Firebase's process-scoped singleton retains only FirebaseApp.applicationContext.
+    @SuppressLint("StaticFieldLeak")
+    val db: FirebaseFirestore = FirebaseFirestore.getInstance(app).apply {
+        firestoreSettings = FirebaseFirestoreSettings.Builder()
+            .setLocalCacheSettings(MemoryCacheSettings.newBuilder().build()).build()
+    }
+    init {
+        auth.setLanguageCode("ca")
+        if (BuildConfig.DEBUG && BuildConfig.FIREBASE_EMULATORS) {
+            auth.useEmulator("10.0.2.2", 9099)
+            db.useEmulator("10.0.2.2", 8080)
+        }
+    }
+}
+
+/** The demo's LocalStore is never read or uploaded by this repository. */
+class FirebaseRepository {
+    val auth = FirebaseConnections.auth
+    private val db = FirebaseConnections.db
+    private val registrations = mutableListOf<ListenerRegistration>()
+    private val _snapshot = MutableStateFlow(FirebaseSnapshot())
+    val snapshot = _snapshot.asStateFlow()
+
+    suspend fun signIn(email: String, password: String) {
+        require(email.trim().contains('@')) { "Escriu el correu del teu compte." }
+        auth.signInWithEmailAndPassword(email.trim().lowercase(Locale.ROOT), password).await()
+    }
+    suspend fun signUp(email: String, password: String) {
+        require(LeagueEngine.validInstitutionalEmail(email)) { "Utilitza un correu del TecnoCampus." }
+        require(password.length >= 10) { "La contrasenya ha de tenir com a mínim 10 caràcters." }
+        val user = auth.createUserWithEmailAndPassword(email.trim().lowercase(Locale.ROOT), password).await().user
+        user?.sendEmailVerification()?.await()
+    }
+    suspend fun sendVerification() { auth.currentUser?.sendEmailVerification()?.await() }
+    suspend fun refreshVerification(): Boolean {
+        val user = requireNotNull(auth.currentUser)
+        user.reload().await()
+        user.getIdToken(true).await()
+        return auth.currentUser?.isEmailVerified == true
+    }
+    suspend fun resetPassword(email: String) {
+        require(email.trim().contains('@')) { "Escriu primer el correu del teu compte." }
+        auth.sendPasswordResetEmail(email.trim().lowercase(Locale.ROOT)).await()
+    }
+    fun stopListening() { registrations.forEach { it.remove() }; registrations.clear() }
+    fun signOut() { stopListening(); _snapshot.value = FirebaseSnapshot(); auth.signOut() }
+
+    suspend fun isAdministrator(): Boolean = auth.currentUser?.getIdToken(true)?.await()?.claims?.get("admin") == true
+
+    fun listen(admin: Boolean = false) {
+        stopListening()
+        _snapshot.value = FirebaseSnapshot()
+        val user = auth.currentUser ?: return
+        if (!user.isEmailVerified || (!admin && !LeagueEngine.validInstitutionalEmail(user.email.orEmpty()))) return
+        val uid = user.uid
+        fun failed(error: Exception) {
+            if (auth.currentUser?.uid == uid) _snapshot.update { it.copy(loading = false, error = firebaseMessage(error)) }
+        }
+        if (admin) {
+            registrations += db.collection("profiles").addSnapshotListener { docs, error ->
+                if (error != null) failed(error)
+                else if (auth.currentUser?.uid == uid) _snapshot.update { it.copy(loading = false, students = docs?.documents.orEmpty().mapNotNull { d -> readProfile(d)?.let { p -> LiveStudent(d.id,p) } }) }
+            }
+            registrations += db.collection("reservations").addSnapshotListener { docs, error ->
+                if (error != null) failed(error)
+                else if (auth.currentUser?.uid == uid) _snapshot.update { it.copy(reservations = docs?.documents.orEmpty().map { d -> ManagedReservation(d.id,d.getString("campaignId").orEmpty(),d.getString("slot").orEmpty(),d.getString("status").orEmpty()) }) }
+            }
+        } else registrations += db.collection("profiles").document(uid).addSnapshotListener { doc, error ->
+            if (error != null) failed(error)
+            else if (auth.currentUser?.uid == uid) _snapshot.update { it.copy(loading = false, profile = doc?.takeIf { d -> d.exists() }?.let(::readProfile)) }
+        }
+        registrations += db.collection("degrees").addSnapshotListener { docs, error ->
+            if (error != null) failed(error)
+            else if (auth.currentUser?.uid == uid) _snapshot.update { it.copy(degrees = docs?.documents.orEmpty().map { d -> LiveDegree(d.id, d.getString("name").orEmpty(), d.getLong("enrolled")?.toInt() ?: 0) }) }
+        }
+        registrations += db.collection("members").addSnapshotListener { docs, error ->
+            if (error != null) failed(error)
+            else if (auth.currentUser?.uid == uid) _snapshot.update { it.copy(members = docs?.documents.orEmpty().map { d ->
+                LiveMember(d.id, d.getString("degreeId").orEmpty(), d.getString("classKey").orEmpty(), d.getLong("points")?.toInt() ?: 0, d.getLong("donationCount")?.toInt() ?: 0)
+            }) }
+        }
+        val campaignQuery = if (admin) db.collection("campaigns") else db.collection("campaigns").whereEqualTo("published", true)
+        registrations += campaignQuery.addSnapshotListener { docs, error ->
+            if (error != null) failed(error)
+            else if (auth.currentUser?.uid == uid) _snapshot.update { it.copy(campaigns = docs?.documents.orEmpty().mapNotNull { d ->
+                val start = d.getTimestamp("startAt") ?: return@mapNotNull null
+                val end = d.getTimestamp("endAt") ?: return@mapNotNull null
+                LiveCampaign(d.id, d.getString("title").orEmpty(), d.getString("location").orEmpty(), start, end, (d.get("slots") as? List<*>)?.filterIsInstance<String>().orEmpty(),d.getBoolean("published") == true)
+            }.filter { c -> admin || c.endAt > Timestamp.now() }.sortedBy { c -> c.startAt }) }
+        }
+        if (!admin) registrations += db.collection("reservations").document(uid).addSnapshotListener { doc, error ->
+            if (error != null) failed(error)
+            else if (auth.currentUser?.uid == uid) _snapshot.update { it.copy(reservation = doc?.takeIf { d -> d.exists() && d.getString("status") == "reserved" }?.let { d ->
+                LiveReservation(d.getString("campaignId").orEmpty(), d.getString("slot").orEmpty(), "reserved")
+            }) }
+        }
+        if (!admin) registrations += db.collection("profiles").document(uid).collection("donations").addSnapshotListener { docs, error ->
+            if (error != null) failed(error)
+            else if (auth.currentUser?.uid == uid) _snapshot.update { it.copy(donations = docs?.documents.orEmpty().map { d ->
+                LiveDonation(d.id, d.getLong("points")?.toInt() ?: 0, d.getTimestamp("createdAt"))
+            }.sortedByDescending { d -> d.createdAt }) }
+        }
+    }
+
+    suspend fun createProfile(name: String, degreeId: String, year: Int, group: String) {
+        val user = requireNotNull(auth.currentUser)
+        require(user.isEmailVerified) { "Verifica el correu abans de crear el perfil." }
+        require(name.trim().isNotEmpty() && name.trim().length <= 60)
+        val profile = Profile(name.trim(), user.email.orEmpty(), degreeId, year, group)
+        val privateData = mapOf("name" to profile.name, "email" to profile.email, "degreeId" to degreeId, "year" to year,
+            "group" to group, "classKey" to profile.classKey, "createdAt" to FieldValue.serverTimestamp())
+        val publicData = mapOf("degreeId" to degreeId, "classKey" to profile.classKey, "points" to 0, "donationCount" to 0,
+            "lastClaimId" to "", "updatedAt" to FieldValue.serverTimestamp())
+        db.runBatch { batch ->
+            batch.set(db.collection("profiles").document(user.uid), privateData)
+            batch.set(db.collection("members").document(user.uid), publicData)
+        }.await()
+    }
+    suspend fun reserve(campaignId: String, slot: String) {
+        val uid = requireNotNull(auth.currentUser).uid
+        val ref = db.collection("reservations").document(uid)
+        val campaignRef = db.collection("campaigns").document(campaignId)
+        db.runTransaction { tx ->
+            val existing = tx.get(ref)
+            val campaign = tx.get(campaignRef)
+            require(existing.getString("status") != "reserved") { "Ja tens una reserva activa. Cancel·la-la abans de triar-ne una altra." }
+            require(campaign.getBoolean("published") == true && (campaign.getTimestamp("endAt") ?: Timestamp(0,0)) > Timestamp.now()) { "La campanya ja no està disponible." }
+            require((campaign.get("slots") as? List<*>)?.contains(slot) == true) { "Franja no disponible." }
+            tx.set(ref, mapOf("campaignId" to campaignId, "slot" to slot, "status" to "reserved", "updatedAt" to FieldValue.serverTimestamp()))
+        }.await()
+    }
+    suspend fun cancelReservation() {
+        val uid = requireNotNull(auth.currentUser).uid
+        db.collection("reservations").document(uid).update(mapOf("status" to "cancelled", "updatedAt" to FieldValue.serverTimestamp())).await()
+    }
+    suspend fun redeem(raw: String): Int {
+        val uid = requireNotNull(auth.currentUser).uid
+        val normalized = QrTokens.code(raw)
+        val hash = MessageDigest.getInstance("SHA-256").digest(normalized.toByteArray()).joinToString("") { "%02x".format(it) }
+        val codeRef = db.collection("donationCodes").document(hash)
+        val memberRef = db.collection("members").document(uid)
+        val reservationRef = db.collection("reservations").document(uid)
+        return db.runTransaction { tx ->
+            val code = tx.get(codeRef)
+            val member = tx.get(memberRef)
+            val reservation = tx.get(reservationRef)
+            require(code.exists() && code.getString("uid") == uid && code.getString("status") == "issued") { "Codi no vàlid o ja utilitzat." }
+            require((code.getTimestamp("expiresAt") ?: Timestamp(0,0)) > Timestamp.now()) { "Aquest codi ha caducat." }
+            val campaignId = requireNotNull(code.getString("campaignId"))
+            val receiptRef = db.collection("profiles").document(uid).collection("donations").document(campaignId)
+            val receipt = tx.get(receiptRef)
+            require(!receipt.exists()) { "Aquesta campanya ja està comptabilitzada." }
+            val points = code.getLong("points")?.toInt() ?: error("Codi incorrecte.")
+            require(points in listOf(100,115,150,165))
+            tx.update(codeRef, mapOf("status" to "used", "consumedAt" to FieldValue.serverTimestamp()))
+            tx.update(memberRef, mapOf("points" to ((member.getLong("points") ?: 0) + points),
+                "donationCount" to ((member.getLong("donationCount") ?: 0) + 1), "lastClaimId" to hash, "updatedAt" to FieldValue.serverTimestamp()))
+            tx.set(receiptRef, mapOf("campaignId" to campaignId, "claimId" to hash, "points" to points, "createdAt" to FieldValue.serverTimestamp()))
+            if (reservation.getString("campaignId") == campaignId && reservation.getString("status") == "reserved")
+                tx.update(reservationRef, mapOf("status" to "attended", "updatedAt" to FieldValue.serverTimestamp()))
+            points
+        }.await()
+    }
+    suspend fun saveCampaign(draft: CampaignDraft) {
+        val c = draft.campaign()
+        if (draft.id != null) {
+            val current = db.collection("campaigns").document(c.id).get(Source.SERVER).await()
+            val bookings = db.collection("reservations").whereEqualTo("campaignId",c.id).get(Source.SERVER).await()
+                .documents.filter { it.getString("status") == "reserved" }
+            require(bookings.all { it.getString("slot") in c.slots }) { "Hi ha reserves en franges que vols eliminar. Conserva-les." }
+            val zone = ZoneId.of("Europe/Madrid")
+            require(bookings.isEmpty() || current.getTimestamp("startAt")?.toDate()?.toInstant()?.atZone(zone)?.toLocalDate() == c.startAt.toDate().toInstant().atZone(zone).toLocalDate()) {
+                "Hi ha reserves actives. Conserva la data de la campanya." }
+        }
+        db.collection("campaigns").document(c.id).set(mapOf("title" to c.title,"location" to c.location,"startAt" to c.startAt,
+            "endAt" to c.endAt,"slots" to c.slots,"published" to c.published)).await()
+    }
+    suspend fun setCensus(id: String, count: Int) {
+        require(count in 0..100000) { "Cens fora de rang." }
+        db.collection("degrees").document(id).update("enrolled",count).await()
+    }
+    suspend fun issueQr(uid: String, campaignId: String): IssuedQr {
+        val raw = ByteArray(16).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02X".format(it) }
+        val hash = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray()).joinToString("") { "%02x".format(it) }
+        val result = db.runTransaction { tx ->
+            val member = tx.get(db.collection("members").document(uid))
+            val profile = tx.get(db.collection("profiles").document(uid))
+            val campaign = tx.get(db.collection("campaigns").document(campaignId))
+            val receipt = tx.get(db.collection("profiles").document(uid).collection("donations").document(campaignId))
+            val reservation = tx.get(db.collection("reservations").document(uid))
+            require(member.exists() && profile.exists()) { "Aquest estudiant encara no té perfil." }
+            require(campaign.getBoolean("published") == true && (campaign.getTimestamp("endAt") ?: Timestamp(0,0)) > Timestamp.now()) { "Selecciona una campanya publicada i vigent." }
+            require(!receipt.exists()) { "Aquesta campanya ja està comptabilitzada." }
+            val points = 100 + (if ((member.getLong("donationCount") ?: 0) == 0L) 50 else 0) +
+                (if (reservation.getString("campaignId") == campaignId && reservation.getString("status") == "reserved") 15 else 0)
+            val expires = minOf(campaign.getTimestamp("endAt")!!.toDate().time,System.currentTimeMillis()+7*86400000L)
+            tx.set(db.collection("donationCodes").document(hash),mapOf("uid" to uid,"campaignId" to campaignId,"points" to points,
+                "status" to "issued","expiresAt" to Timestamp(java.util.Date(expires)),"issuedBy" to requireNotNull(auth.currentUser).uid,"createdAt" to FieldValue.serverTimestamp()))
+            points
+        }.await()
+        return IssuedQr(raw,uid,result,campaignId)
+    }
+    private fun readProfile(doc: DocumentSnapshot): Profile? = runCatching {
+        Profile(doc.getString("name").orEmpty(), doc.getString("email").orEmpty(), doc.getString("degreeId").orEmpty(),
+            doc.getLong("year")!!.toInt(), doc.getString("group").orEmpty())
+            .takeIf { it.degreeId.isNotBlank() && it.year in 1..4 && it.group in listOf("A", "B") }
+    }.getOrNull()
+}
+
+fun firebaseMessage(error: Throwable): String {
+    if (error is IllegalArgumentException || error is IllegalStateException) return error.message ?: "Revisa les dades introduïdes."
+    return when ((error as? com.google.firebase.FirebaseException)?.let { (it as? com.google.firebase.auth.FirebaseAuthException)?.errorCode }) {
+        "ERROR_INVALID_CREDENTIAL", "ERROR_WRONG_PASSWORD", "ERROR_USER_NOT_FOUND" -> "No s’ha pogut iniciar sessió. Revisa el correu i la contrasenya."
+        "ERROR_EMAIL_ALREADY_IN_USE" -> "Aquest correu ja té un compte. Inicia sessió o recupera la contrasenya."
+        "ERROR_WEAK_PASSWORD" -> "Tria una contrasenya més llarga i difícil d’endevinar."
+        "ERROR_OPERATION_NOT_ALLOWED" -> "L’accés amb correu i contrasenya encara no està activat al projecte."
+        "ERROR_TOO_MANY_REQUESTS" -> "Massa intents seguits. Espera una estona abans de tornar-ho a provar."
+        else -> when (error) {
+            is com.google.firebase.FirebaseNetworkException -> "No s’ha pogut connectar. Comprova la connexió i torna-ho a provar."
+            is com.google.firebase.firestore.FirebaseFirestoreException -> if (error.code == com.google.firebase.firestore.FirebaseFirestoreException.Code.PERMISSION_DENIED)
+                "No s’ha autoritzat aquesta operació. Verifica el correu o comprova el codi i els permisos del projecte." else "No s’ha pogut completar l’operació amb la base de dades. Torna-ho a provar."
+            else -> "No s’ha pogut completar l’operació. Torna-ho a provar."
+        }
+    }
+}

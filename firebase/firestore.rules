@@ -1,0 +1,151 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function campus() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string
+        && request.auth.token.email.matches('^[^@]+@(edu\\.)?tecnocampus\\.cat$');
+    }
+    function admin() {
+      return request.auth != null && request.auth.token.email_verified == true
+        && request.auth.token.get('admin', false) == true;
+    }
+    function mine(uid) { return campus() && request.auth.uid == uid; }
+    function profilePath(uid) { return /databases/$(database)/documents/profiles/$(uid); }
+    function memberPath(uid) { return /databases/$(database)/documents/members/$(uid); }
+    function claimPath(id) { return /databases/$(database)/documents/donationCodes/$(id); }
+    function receiptPath(uid, campaignId) { return /databases/$(database)/documents/profiles/$(uid)/donations/$(campaignId); }
+
+    function validProfile(d) {
+      return d.keys().hasOnly(['name', 'email', 'degreeId', 'year', 'group', 'classKey', 'createdAt'])
+        && d.name is string && d.name.size() > 0 && d.name.size() <= 60
+        && d.email == request.auth.token.email
+        && d.degreeId is string && exists(/databases/$(database)/documents/degrees/$(d.degreeId))
+        && d.year is int && d.year >= 1 && d.year <= 4
+        && d.group in ['A', 'B']
+        && d.classKey == d.degreeId + '-' + string(d.year) + '-' + d.group
+        && d.createdAt == request.time;
+    }
+    function validClaim(id, uid) {
+      let c = get(claimPath(id)).data;
+      return c.uid == uid && c.status == 'issued' && c.expiresAt > request.time
+        && c.points is int && c.points in [100, 150, 115, 165]
+        && c.campaignId is string
+        && !exists(receiptPath(uid, c.campaignId));
+    }
+    function matchedRedemption(uid, id) {
+      let c = get(claimPath(id)).data;
+      let before = get(memberPath(uid)).data;
+      let after = getAfter(memberPath(uid)).data;
+      let receipt = getAfter(receiptPath(uid, c.campaignId)).data;
+      return validClaim(id, uid)
+        && after.points == before.points + c.points
+        && after.donationCount == before.donationCount + 1
+        && after.lastClaimId == id && after.updatedAt == request.time
+        && receipt.claimId == id && receipt.campaignId == c.campaignId
+        && receipt.points == c.points && receipt.createdAt == request.time
+        && getAfter(claimPath(id)).data.status == 'used'
+        && getAfter(claimPath(id)).data.consumedAt == request.time;
+    }
+
+    match /profiles/{uid} {
+      allow get: if mine(uid) || admin();
+      allow create: if mine(uid) && validProfile(request.resource.data)
+        && getAfter(memberPath(uid)).data.points == 0
+        && getAfter(memberPath(uid)).data.donationCount == 0;
+      allow list: if admin();
+      allow update, delete: if false;
+      match /donations/{campaignId} {
+        allow read: if mine(uid) || admin();
+        allow create: if mine(uid)
+          && request.resource.data.keys().hasOnly(['campaignId', 'claimId', 'points', 'createdAt'])
+          && request.resource.data.campaignId == campaignId
+          && matchedRedemption(uid, request.resource.data.claimId);
+        allow update, delete: if false;
+      }
+    }
+    match /members/{uid} {
+      // No name, email, health information or blood group is exposed here.
+      allow read: if campus() || admin();
+      allow create: if mine(uid)
+        && request.resource.data.keys().hasOnly(['degreeId', 'classKey', 'points', 'donationCount', 'lastClaimId', 'updatedAt'])
+        && request.resource.data.degreeId == getAfter(profilePath(uid)).data.degreeId
+        && request.resource.data.classKey == getAfter(profilePath(uid)).data.classKey
+        && request.resource.data.points == 0 && request.resource.data.donationCount == 0
+        && request.resource.data.lastClaimId == '' && request.resource.data.updatedAt == request.time;
+      allow update: if mine(uid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['points', 'donationCount', 'lastClaimId', 'updatedAt'])
+        && request.resource.data.lastClaimId is string
+        && request.resource.data.lastClaimId.matches('^[a-f0-9]{64}$')
+        && matchedRedemption(uid, request.resource.data.lastClaimId);
+      allow delete: if false;
+    }
+    match /degrees/{id} {
+      allow read: if campus() || admin();
+      allow create, update: if admin()
+        && request.resource.data.keys().hasOnly(['name', 'enrolled'])
+        && request.resource.data.name is string && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 160
+        && request.resource.data.enrolled is int && request.resource.data.enrolled >= 0 && request.resource.data.enrolled <= 100000;
+      allow delete: if false;
+    }
+    match /campaigns/{id} {
+      allow read: if admin() || (campus() && resource.data.published == true);
+      allow create, update: if admin()
+        && request.resource.data.keys().hasOnly(['title', 'location', 'startAt', 'endAt', 'slots', 'published'])
+        && request.resource.data.title is string && request.resource.data.title.size() > 0 && request.resource.data.title.size() <= 100
+        && request.resource.data.location is string && request.resource.data.location.size() > 0 && request.resource.data.location.size() <= 160
+        && request.resource.data.startAt is timestamp && request.resource.data.endAt is timestamp
+        && request.resource.data.endAt > request.resource.data.startAt
+        && request.resource.data.slots is list && request.resource.data.slots.size() > 0 && request.resource.data.slots.size() <= 24
+        && request.resource.data.published is bool;
+      allow delete: if false;
+    }
+    match /donationCodes/{id} {
+      allow get: if admin() || (campus() && resource.data.uid == request.auth.uid);
+      allow create: if admin() && id.matches('^[a-f0-9]{64}$')
+        && request.resource.data.keys().hasOnly(['uid', 'campaignId', 'points', 'status', 'expiresAt', 'issuedBy', 'createdAt'])
+        && request.resource.data.uid is string && exists(profilePath(request.resource.data.uid))
+        && request.resource.data.campaignId is string
+        && get(/databases/$(database)/documents/campaigns/$(request.resource.data.campaignId)).data.published == true
+        && get(/databases/$(database)/documents/campaigns/$(request.resource.data.campaignId)).data.endAt > request.time
+        && !exists(receiptPath(request.resource.data.uid, request.resource.data.campaignId))
+        && request.resource.data.points is int && request.resource.data.points in [100, 115, 150, 165]
+        && request.resource.data.status == 'issued' && request.resource.data.issuedBy == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.expiresAt is timestamp && request.resource.data.expiresAt > request.time
+        && request.resource.data.expiresAt <= request.time + duration.value(7, 'd');
+      allow list, delete: if false;
+      allow update: if campus() && resource.data.uid == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'consumedAt'])
+        && request.resource.data.status == 'used' && request.resource.data.consumedAt == request.time
+        && matchedRedemption(request.auth.uid, id);
+    }
+    match /reservations/{uid} {
+      function validReservation(d) {
+        let c = get(/databases/$(database)/documents/campaigns/$(d.campaignId)).data;
+        return d.keys().hasOnly(['campaignId', 'slot', 'status', 'updatedAt'])
+          && c.published == true && c.endAt > request.time
+          && d.slot is string && d.slot in c.slots
+          && d.status == 'reserved' && d.updatedAt == request.time;
+      }
+      allow get: if mine(uid) || admin();
+      allow list: if admin();
+      allow delete: if false;
+      allow create: if mine(uid) && validReservation(request.resource.data);
+      allow update: if mine(uid) && (
+        (resource.data.status != 'reserved' && validReservation(request.resource.data))
+        || (resource.data.status == 'reserved'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+          && request.resource.data.status == 'cancelled' && request.resource.data.updatedAt == request.time)
+        || (resource.data.status == 'reserved'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+          && request.resource.data.status == 'attended' && request.resource.data.updatedAt == request.time
+          && getAfter(memberPath(uid)).data.donationCount == get(memberPath(uid)).data.donationCount + 1
+          && getAfter(receiptPath(uid, resource.data.campaignId)).data.createdAt == request.time)
+      );
+    }
+    match /{document=**} { allow read, write: if false; }
+  }
+}

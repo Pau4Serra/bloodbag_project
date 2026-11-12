@@ -1,0 +1,121 @@
+# Firebase — Bloodbag Project v0.4
+
+## Configuració activa
+
+- Projecte: `bloodbag-project`, aplicació Android `cat.tecnocampus.bloodbag`.
+- Operador: `pserrac@edu.tecnocampus.cat`. Les ordres especifiquen el compte per no utilitzar accidentalment un altre compte de la CLI.
+- Authentication: correu i contrasenya; verificació del correu obligatòria a l’app i a les regles.
+- Firestore `(default)`, Standard, `europe-southwest1` (Madrid), nivell gratuït. No s’ha canviat la facturació.
+- Regles versionades a `firebase/firestore.rules`, sense mode de prova obert.
+- La CLI ha registrat `Default Web App` per aprovisionar Authentication. És configuració de Firebase, no un portal públic de gestió.
+
+La configuració s’ha fet amb Firebase CLI i les API de Firebase, sense controlar el navegador.
+
+## Desplegament i verificació
+
+```powershell
+firebase login:list
+firebase deploy --only auth --project bloodbag-project --account pserrac@edu.tecnocampus.cat
+firebase deploy --only firestore:rules,firestore:indexes --project bloodbag-project --account pserrac@edu.tecnocampus.cat
+node tools/firebase-admin.cjs status
+node tools/firebase-admin.cjs audit
+```
+
+`audit` comprova Authentication, ubicació i nivell gratuït de Firestore, coincidència exacta de les regles desplegades i rebuig d’una lectura anònima.
+
+El helper reutilitza Firebase CLI instal·lat globalment. Si no el troba, defineix `FIREBASE_TOOLS_DIR` amb la carpeta del paquet. Fa servir els mòduls de la CLI 15.22.3 i comprova el compte abans de fer peticions. No exporta ni imprimeix tokens i no necessita claus de compte de servei.
+
+## Model de dades
+
+| Ruta | Contingut | Accés des de l’app |
+| --- | --- | --- |
+| `profiles/{uid}` | Nom, correu, grau, curs i grup | Propietari verificat i administradors autoritzats |
+| `profiles/{uid}/donations/{campaignId}` | Rebut i punts de donació | Propietari i administradors; creació amb transacció vàlida |
+| `members/{uid}` | Grau, classe, punts i comptador | Lectura institucional o administració; sense noms o correus |
+| `degrees/{id}` | Nom i cens oficial de matriculats | Lectura verificada; escriptura administrativa |
+| `campaigns/{id}` | Dates, lloc, franges i publicació | Estudiants: publicades; administració: totes i escriptura validada |
+| `reservations/{uid}` | Una reserva actual, amb estat | Propietari i administradors; reserva/cancel·lació del propietari |
+| `donationCodes/{sha256}` | Destinatari, campanya, punts i caducitat | Lectura puntual del destinatari; sense llistat; consum atòmic |
+
+Un perfil nou sempre comença amb zero punts. El client no pot canviar grau o classe després de crear-lo per traslladar punts entre equips; les correccions corresponen a l’organització.
+
+El grup sanguini de la demo no es carrega al núvol. Firestore utilitza memòria cau en memòria per no deixar perfils en una memòria cau persistent després de tancar la sessió. Authentication conserva la sessió amb el mecanisme del seu SDK.
+
+## Graus i cens
+
+S’ha creat el catàleg dels sis graus de la primera versió amb `enrolled: 0`: significa **cens oficial pendent**. No s’han copiat els nombres ficticis de la demo. Actualitza aquest camp com a enter positiu quan hi hagi el cens oficial; l’app calcularà els punts per estudiant.
+
+```powershell
+node tools/firebase-admin.cjs seed
+```
+
+El seed crea els graus que falten i conserva els documents existents.
+
+## Campanyes
+
+El panell **Campanyes** de l’app permet crear esborranys, publicar-los i editar-los. **Resum** permet modificar el cens. Les dates s’introdueixen en format ISO i les franges HH:mm; el final es fixa 30 minuts després de l’última franja. El formulari preserva les franges i la data si ja hi ha reserves actives. Aquesta comprovació de gestió no és una reserva d’aforament atòmica.
+
+Crea un document a `campaigns` amb aquests camps:
+
+| Camp | Tipus | Valor |
+| --- | --- | --- |
+| `title` | string | Títol aprovat |
+| `location` | string | Lloc aprovat |
+| `startAt` | timestamp | Inici real |
+| `endAt` | timestamp | Final real posterior a l’inici |
+| `slots` | array de strings | Franges, per exemple `10:00`, `10:30` |
+| `published` | boolean | `false` en esborrany; `true` quan es pugui anunciar |
+
+La plantilla a `firebase/templates/` és només una referència. No s’ha publicat cap campanya fictícia al projecte real. L’app mostra les publicades i no finalitzades, en hora de Madrid.
+
+Les reserves es desen a Firestore. Aquesta versió no inclou aforament màxim ni sincronització amb cites del BST; cal acordar aquestes funcions abans d’utilitzar-la per controlar aforament.
+
+## Administració i activació
+
+`2001pauserra@gmail.com` està aprovisionat amb la custom claim `admin: true`. Aquest rol només es pot assignar amb credencials administratives; una adreça Gmail escrita al formulari no concedeix cap privilegi. Cal correu verificat tant al client com a les regles. Els administradors no creen un perfil d’estudiant.
+
+```powershell
+node tools/firebase-admin.cjs check-admin
+node tools/firebase-admin.cjs provision-admin
+```
+
+`provision-admin` conserva el compte i les altres claims si ja existeix. No canvia la contrasenya d’un compte existent. Genera enllaços temporals per definir la contrasenya i verificar el correu a `output/activa-admin.local.html`; el fitxer és privat i està exclòs de Git. No envia cap correu. Si els enllaços caduquen, es poden regenerar amb l’ordre o fer servir les opcions de recuperació i verificació de l’app.
+
+## Codis de donació
+
+El panell **Validació** identifica l’estudiant per QR o selector, tria una campanya publicada i demana confirmar que el personal autoritzat ha validat la donació. Calcula 100 punts, +50 si és la primera donació registrada a la lliga i +15 si hi ha reserva activa d’aquella campanya. Emet un QR personal amb 128 bits aleatoris, amb caducitat limitada pel final de campanya i un màxim de set dies. El document guarda només SHA-256, destinatari, import, `issuedBy` i `createdAt`.
+
+L’estudiant obre **Dona → Valida una donació → Escaneja el QR de donació**. La càmera es demana només quan s’obre l’escàner. La introducció manual continua disponible. El QR d’identificació no dona punts ni permet accedir a un perfil privat sense permisos.
+
+Formats: `bloodbag://student/v1/UID` i `bloodbag://donation/v1/TOKEN`. La simulació utilitza hosts diferents, `demo-student` i `demo-donation`, i rebutja els QR del projecte real. Els QR no contenen dades de salut ni privilegis d’administració.
+
+L’eina CLI continua disponible:
+
+L’organització ha de verificar la donació i els bonus abans d’emetre el codi. Identifica l’UID de l’estudiant a `profiles` i l’ID de campanya.
+
+```powershell
+node tools/firebase-admin.cjs issue-code UID_ESTUDIANT ID_CAMPANYA 165
+```
+
+Imports admesos: `100` per donació, `150` amb primera donació, `115` amb assistència i `165` amb tots dos bonus. L’operador determina l’import; no es confia en un import demanat pel mòbil.
+
+El helper genera 128 bits aleatoris, desa el hash SHA-256 amb destinatari i caducitat de set dies, i mostra el codi de 32 caràcters perquè l’operador el lliuri privadament. No envia cap missatge automàtic. Cal emetre un codi per donació i campanya.
+
+La transacció i les regles obliguen a actualitzar consum, saldo i rebut alhora. Es rebutgen codis caducats, destinataris incorrectes, imports alterats i una segona donació de la mateixa campanya, encara que es provi amb un altre codi.
+
+## Proves i abast
+
+Les proves de regles cobreixen accessos anònims, correu no verificat, dominis falsos, privacitat, reserves, punts injectats, consum atòmic, imports i duplicats.
+
+La prova nativa utilitza exclusivament els emuladors de `demo-bloodbag`, amb una aplicació Firebase separada anomenada `bloodbag-emulator`. Esborra només les dades d’aquest projecte local de prova i no toca els usuaris o les donacions del projecte real.
+
+En aquesta primera integració els rànquings es calculen a partir dels comptadors compartits dels membres. Quan augmenti l’ús, caldrà passar a agregats mantinguts per servidor per reduir lectures i fer paginació. Els punts ja estan protegits independentment d’aquesta futura optimització.
+
+## Fonts oficials
+
+- [Rols amb custom claims](https://firebase.google.com/docs/auth/admin/custom-claims)
+- [ZXing Android Embedded](https://github.com/journeyapps/zxing-android-embedded)
+- [Firebase per a Android](https://firebase.google.com/docs/android/setup)
+- [Proveïdors amb Firebase CLI](https://firebase.google.com/docs/auth/configure-providers-cli)
+- [Transaccions i validació amb getAfter](https://firebase.google.com/docs/firestore/manage-data/transactions)
+- [Ubicacions de Firestore](https://firebase.google.com/docs/firestore/locations)

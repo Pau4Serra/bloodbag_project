@@ -1,0 +1,42 @@
+# Identitat visual — v0.3
+
+La interfície s'ha revisat a partir de `guia_estil.pdf`, aportat per l'equip (manual d'identitat corporativa, gener de 2021), i de la [pàgina oficial d'imatge corporativa del TecnoCampus](https://www.tecnocampus.cat/universitat/imatge-corporativa-tecnocampus).
+
+## Logotips
+
+Recursos oficials universitaris en PNG, conservats sense retallar, recolorir ni alterar les proporcions:
+
+- [Versió vertical TecnoCampus–UPF](https://www.tecnocampus.cat/sites/default/files/Imatge%20corporativa/01-logo-cat-cmyk-tcm-V.png): `app/src/main/res/drawable-nodpi/tecnocampus_upf.png`.
+- [Versió horitzontal TecnoCampus–UPF](https://www.tecnocampus.cat/sites/default/files/Imatge%20corporativa/01-logo-cat-cmyk-tcm-H.png): `app/src/main/res/drawable-nodpi/tecnocampus_upf_horizontal.png`.
+
+La versió horitzontal s'utilitza a les capçaleres estretes del mòbil. El component `CampusLogo` reserva un marge de protecció. El nom de Bloodbag apareix separat del logotip institucional; no es crea una nova composició ni es modifica la marca. Es manté la identificació del projecte com a treball acadèmic.
+
+## Colors
+
+El manual especifica Pantone 131 / CMYK 0–32–100–9 per a impressió, acompanyat de negre i gris 95%. Per a la interfície s'utilitza l'ocre digital `#F5AF03` publicat al CSS de la web oficial consultada el 12/11/2026; no es presenta com una conversió colorimètrica exacta del Pantone.
+
+| Ús | Color |
+| --- | --- |
+| Botons principals, detalls i línies de secció | `#F5AF03` |
+| Text principal, blocs destacats | `#1F1E21` |
+| Text d'accent sobre fons clar | `#795600` |
+| Superfícies | Blanc / `#F7F7F5` |
+| Seleccions i avisos del campus | `#FFF4D6` |
+| Text secundari | `#626166` |
+| Accent de donació i errors | `#B5243E` |
+
+L'ocre clar es combina amb text negre als botons. Els textos petits d'accent utilitzen ocre fosc per preservar el contrast. El verd identifica estats de confirmació. Els colors de les escoles no es fan servir com a colors dominants.
+
+## Tipografia i composició
+
+El manual proposa Jigsaw Light / Medium per als textos i reserva Jigsaw Stencil per als logotips. El PNG oficial ja incorpora les lletres de marca originals. No s'ha aportat una font Jigsaw amb llicència per distribuir-la dins d'una app: la interfície utilitza la família sans serif del sistema Android, amb pesos Light i Medium, com a alternativa funcional. No s'han extret fonts del PDF.
+
+La composició prioritza blanc, alineació esquerra, marges regulars, títols lleugers i targetes amb cantonades discretes. El nom TecnoCampus es manté amb les majúscules normatives. Els identificadors tècnics i els noms dels edificis no canvien.
+
+La revisió visual afecta la benvinguda, l'accés i el registre, els perfils, la lliga, les campanyes, els diàlegs, la navegació i la icona de Bloodbag. Les dades i el funcionament de Firebase es conserven.
+
+## Validació d'aquesta entrega
+
+`assembleDebug`, `testDebugUnitTest` i `lintDebug` completats el 12/11/2026: 7 proves unitàries superades, 0 errors de Lint i 9 advertiments. Revisió visual de benvinguda, accés i classificació en un emulador Android 17. La benvinguda també s'ha revisat a 320 dp d'amplada i amb text al 130%: la il·lustració es retira per donar espai al titular. Les pantalles es poden desplaçar verticalment.
+
+APK: `output/Bloodbag-Project-v0.3-debug.apk`. Compilació normal amb `FIREBASE_EMULATORS=false`. Captures a `output/corporate-v0.3/`; les xifres de les pantalles de demostració són fictícies. No s'han tornat a executar les proves de regles de Firebase en aquesta revisió visual, perquè no s'han modificat les regles ni l'accés a dades.
