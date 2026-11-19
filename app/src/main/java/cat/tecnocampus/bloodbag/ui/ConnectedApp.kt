@@ -24,6 +24,7 @@ import cat.tecnocampus.bloodbag.BuildConfig
 import cat.tecnocampus.bloodbag.data.*
 import cat.tecnocampus.bloodbag.domain.LeagueEngine
 import cat.tecnocampus.bloodbag.domain.QrTokens
+import cat.tecnocampus.bloodbag.domain.yearLabel
 import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -136,7 +137,7 @@ import java.util.Locale
                 }
                 data.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = CampusAccent) }
                 admin -> AdminPanel(data,false,repository::saveCampaign,repository::setCensus,repository::issueQr,{ repository.signOut(); page = 0 })
-                data.profile == null && data.error == null -> CloudCreateProfile(data.degrees, busy, { name, degree, year, group -> perform { repository.createProfile(name,degree,year,group) } }, { repository.signOut() })
+                data.profile == null && data.error == null -> CloudCreateProfile(data.degrees, busy, { name, degree, year -> perform { repository.createProfile(name,degree,year) } }, { repository.signOut() })
                 data.profile == null -> CloudPage { CloudHeading("Encara no podem obrir el teu perfil.", "Torna-ho a provar quan la connexió estigui disponible."); TextButton({ repository.signOut() }) { Text("Tanca la sessió") } }
                 else -> when (page) {
                     0 -> CloudHome(data, current.uid, { page = 2 }, { code = ""; codeDialog = true })
@@ -215,23 +216,19 @@ import java.util.Locale
         Text("El nom i el correu són privats. La classificació mostra el progrés dels equips.", color = Muted, fontSize = 11.sp, lineHeight = 17.sp)
     }
 }
-@Composable private fun CloudCreateProfile(degrees: List<LiveDegree>, busy: Boolean, onCreate: (String,String,Int,String) -> Unit, onSignOut: () -> Unit) {
+@Composable private fun CloudCreateProfile(degrees: List<LiveDegree>, busy: Boolean, onCreate: (String,String,Int) -> Unit, onSignOut: () -> Unit) {
     var name by rememberSaveable { mutableStateOf("") }
     var degreeId by rememberSaveable { mutableStateOf("info") }
     var year by rememberSaveable { mutableStateOf("1") }
-    var group by rememberSaveable { mutableStateOf("A") }
     CloudPage {
         Pill("CORREU VERIFICAT", Mint, Green)
-        CloudHeading("Troba el teu equip.", "Vincula el teu compte al grau i la classe on estudies.")
+        CloudHeading("Troba el teu equip.", "Vincula el teu compte al grau i al curs on estudies. Tot el curs suma al mateix equip.")
         OutlinedTextField(name, { name = it.take(60) }, Modifier.fillMaxWidth().testTag("cloud-profile-name"), label = { Text("Nom") }, enabled = !busy, singleLine = true, shape = RoundedCornerShape(12.dp))
         LiveChoice("Grau", degrees.firstOrNull { it.id == degreeId }?.name ?: "Selecciona un grau", degrees.map { it.id to it.name }) { degreeId = it }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.weight(1f)) { LiveChoice("Curs", year, (1..4).map { "$it" to "$it" }) { year = it } }
-            Box(Modifier.weight(1f)) { LiveChoice("Grup", group, listOf("A" to "A", "B" to "B")) { group = it } }
-        }
-        Text("Per mantenir una lliga justa, el grau i la classe queden vinculats al perfil. Si cal corregir-los, contacta amb l’organització.", color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
+        LiveChoice("Curs", yearLabel(year.toInt()), (1..4).map { "$it" to yearLabel(it) }) { year = it }
+        Text("Per mantenir una lliga justa, el grau i el curs queden vinculats al perfil. Si cal corregir-los, contacta amb l’organització.", color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
         if (degrees.isEmpty()) Text("S’està carregant el catàleg de graus. Si no apareix, torna-ho a provar més tard.", color = Muted, fontSize = 12.sp)
-        ActionButton("Uneix-me a la lliga", { onCreate(name,degreeId,year.toInt(),group) }, enabled = !busy && name.isNotBlank() && degrees.any { it.id == degreeId })
+        ActionButton("Uneix-me a la lliga", { onCreate(name,degreeId,year.toInt()) }, enabled = !busy && name.isNotBlank() && degrees.any { it.id == degreeId })
         TextButton(onSignOut, enabled = !busy) { Text("Tanca la sessió") }
     }
 }
@@ -250,7 +247,7 @@ import java.util.Locale
 @Composable internal fun CloudHome(data: FirebaseSnapshot, uid: String, onDonate: () -> Unit, onCode: () -> Unit) {
     val mine = data.members.firstOrNull { it.uid == uid }
     CloudPage {
-        CloudHeading("Hola, ${data.profile!!.name.substringBefore(' ')}!", "${data.profile.classLabel} · ${data.degrees.firstOrNull { it.id == data.profile.degreeId }?.name.orEmpty()}")
+        CloudHeading("Hola, ${data.profile!!.name.substringBefore(' ')}!", "${data.profile.yearLabel} · ${data.degrees.firstOrNull { it.id == data.profile.degreeId }?.name.orEmpty()}")
         Panel(color = CampusBlack) {
             Text("EL CAMPUS QUE DONA VIDA", color = CampusGold, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
             HeroMessage("El teu gest\nfa equip.")
@@ -268,24 +265,24 @@ import java.util.Locale
     }
 }
 @Composable internal fun CloudLeague(data: FirebaseSnapshot, uid: String) {
-    var classes by rememberSaveable { mutableStateOf(false) }
+    var byYear by rememberSaveable { mutableStateOf(false) }
     val mine = data.members.firstOrNull { it.uid == uid }
     CloudPage {
-        CloudHeading("La competició\nque ens uneix.", "Graus i classes que comparteixen una mateixa causa.")
+        CloudHeading("La competició\nque ens uneix.", "Graus i cursos que comparteixen una mateixa causa.")
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            FilterChip(!classes,{ classes = false }, label = { Text("Per graus") })
-            FilterChip(classes,{ classes = true }, label = { Text("Per classes") })
+            FilterChip(!byYear,{ byYear = false }, label = { Text("Per graus") })
+            FilterChip(byYear,{ byYear = true }, label = { Text("Per cursos") })
         }
         if (data.members.isEmpty()) EmptyCard("La lliga comença amb vosaltres.", "Encara no hi ha equips inscrits.")
-        else if (classes) {
-            val rows = data.members.groupBy { it.classKey }.entries.sortedWith(compareByDescending<Map.Entry<String,List<LiveMember>>> { it.value.sumOf { m -> m.points } }.thenBy { it.key })
+        else if (byYear) {
+            InfoLine(Symbol.Info,"Cada equip reuneix tot l’alumnat d’un mateix grau i curs. La classificació suma els seus punts totals.")
+            val rows = data.members.groupBy { it.yearKey }.entries.sortedWith(compareByDescending<Map.Entry<String,List<LiveMember>>> { it.value.sumOf { m -> m.points } }.thenBy { it.key })
             rows.forEachIndexed { index,row ->
                 val degree = data.degrees.firstOrNull { it.id == row.value.first().degreeId }
-                val parts = row.key.split('-')
-                Panel(color = if (row.key == mine?.classKey) CampusTint else Color.White) {
+                Panel(color = if (row.key == mine?.yearKey) CampusTint else Color.White) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("${index+1}", Modifier.width(30.dp), color = CampusAccent, fontWeight = FontWeight.Bold)
-                        Column(Modifier.weight(1f)) { Text("${parts.getOrNull(1).orEmpty()} · Grup ${parts.getOrNull(2).orEmpty()}", fontWeight = FontWeight.Bold, fontSize = 14.sp); Text(degree?.name.orEmpty(), color = Muted, fontSize = 11.sp) }
+                        Column(Modifier.weight(1f)) { Text(yearLabel(row.value.first().year), fontWeight = FontWeight.Bold, fontSize = 14.sp); Text(degree?.name.orEmpty(), color = Muted, fontSize = 11.sp) }
                         Text("${row.value.sumOf { it.points }}", fontWeight = FontWeight.Bold, fontSize = 21.sp, color = CampusAccent)
                     }
                 }
@@ -332,7 +329,7 @@ import java.util.Locale
     val profile = data.profile!!
     val member = data.members.firstOrNull { it.uid == uid }
     CloudPage {
-        CloudHeading(profile.name,"${profile.classLabel} · ${data.degrees.firstOrNull { it.id == profile.degreeId }?.name.orEmpty()}")
+        CloudHeading(profile.name,"${profile.yearLabel} · ${data.degrees.firstOrNull { it.id == profile.degreeId }?.name.orEmpty()}")
         Pill(if (demo) "PERFIL FICTICI · DEMOSTRACIÓ" else "CORREU VERIFICAT",Mint,Green)
         Text(profile.email,fontSize = 13.sp,color = Muted)
         ActionButton("Mostra el meu QR d’estudiant",onQr,icon = Symbol.Code)

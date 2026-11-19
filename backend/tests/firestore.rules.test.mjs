@@ -1,8 +1,10 @@
 import { before, beforeEach, after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebase/rules-unit-testing';
 import { doc, getDoc, getDocs, collection, query, where, setDoc, updateDoc, writeBatch, runTransaction, serverTimestamp, Timestamp } from 'firebase/firestore';
+const { planMigration } = createRequire(import.meta.url)('../../tools/firestore-year-migration.cjs');
 
 let env;
 function admin(verified = true, claims = true) {
@@ -14,8 +16,8 @@ const future = () => Timestamp.fromMillis(Date.now()+86400000);
 function user(uid = 'alice', verified = true, email = `${uid}@edu.tecnocampus.cat`) {
   return env.authenticatedContext(uid,{ email, email_verified: verified }).firestore();
 }
-function profileData(uid) { return { name: uid, email: `${uid}@edu.tecnocampus.cat`, degreeId: 'info', year: 4, group: 'A', classKey: 'info-4-A', createdAt: serverTimestamp() }; }
-function memberData(points = 0) { return { degreeId: 'info', classKey: 'info-4-A', points, donationCount: 0, lastClaimId: '', updatedAt: serverTimestamp() }; }
+function profileData(uid, year = 4) { return { name: uid, email: `${uid}@edu.tecnocampus.cat`, degreeId: 'info', year, yearKey: `info-${year}`, createdAt: serverTimestamp() }; }
+function memberData(points = 0, year = 4) { return { degreeId: 'info', year, yearKey: `info-${year}`, points, donationCount: 0, lastClaimId: '', updatedAt: serverTimestamp() }; }
 async function register(db, uid = 'alice', points = 0) {
   const batch = writeBatch(db);
   batch.set(doc(db,'profiles',uid),profileData(uid));
@@ -25,7 +27,7 @@ async function register(db, uid = 'alice', points = 0) {
 async function issue(id, overrides = {}) {
   await env.withSecurityRulesDisabled(async ctx => setDoc(doc(ctx.firestore(),'donationCodes',id), { uid:'alice', campaignId:'campus', points:165, status:'issued', expiresAt:future(), ...overrides }));
 }
-async function redeem(db,id,extra = 0) {
+async function redeem(db,id,extra = 0,memberOverrides = {}) {
   return runTransaction(db,async tx => {
     const codeRef=doc(db,'donationCodes',id), memberRef=doc(db,'members','alice');
     const code=(await tx.get(codeRef)).data();
@@ -34,7 +36,7 @@ async function redeem(db,id,extra = 0) {
     const reservation=doc(db,'reservations','alice');
     const r=await tx.get(reservation);
     tx.update(codeRef,{ status:'used', consumedAt:serverTimestamp() });
-    tx.update(memberRef,{ points:member.points+code.points+extra, donationCount:member.donationCount+1, lastClaimId:id, updatedAt:serverTimestamp() });
+    tx.update(memberRef,{ points:member.points+code.points+extra, donationCount:member.donationCount+1, lastClaimId:id, updatedAt:serverTimestamp(),...memberOverrides });
     tx.set(receipt,{ campaignId:code.campaignId, claimId:id, points:code.points, createdAt:serverTimestamp() });
     if (r.exists() && r.data().status==='reserved' && r.data().campaignId===code.campaignId) tx.update(reservation,{ status:'attended', updatedAt:serverTimestamp() });
   });
@@ -130,7 +132,41 @@ test('profiles and donation receipts are private; the shared league contains no 
 test('a verified client cannot invent points or swap degree after registration',async () => {
   const db=user(); await register(db);
   await assertFails(updateDoc(doc(db,'members','alice'),{ points:1000 }));
-  await assertFails(updateDoc(doc(db,'profiles','alice'),{ degreeId:'inf', classKey:'inf-4-A' }));
+  await assertFails(updateDoc(doc(db,'profiles','alice'),{ degreeId:'inf', yearKey:'inf-4' }));
+  await assertFails(updateDoc(doc(db,'profiles','alice'),{ year:3, yearKey:'info-3' }));
+  await assertFails(updateDoc(doc(db,'members','alice'),{ year:3, yearKey:'info-3' }));
+});
+test('registration groups by degree and year only; rejects legacy groups, invalid years and mismatched team keys',async () => {
+  const db=user();
+  async function attempt(profile, member) {
+    const batch=writeBatch(db);
+    batch.set(doc(db,'profiles','alice'),profile);
+    batch.set(doc(db,'members','alice'),member);
+    return batch.commit();
+  }
+  await assertFails(attempt({ ...profileData('alice'),group:'A' },memberData()));
+  await assertFails(attempt({ ...profileData('alice'),classKey:'info-4-A' },memberData()));
+  await assertFails(attempt(profileData('alice'),{ ...memberData(),classKey:'info-4-B' }));
+  await assertFails(attempt(profileData('alice',0),memberData(0,0)));
+  await assertFails(attempt(profileData('alice',5),memberData(0,5)));
+  await assertFails(attempt({ ...profileData('alice'),yearKey:'info-3' },memberData()));
+  await assertFails(attempt(profileData('alice'),memberData(0,3)));
+  await assertFails(attempt(profileData('alice'),{ ...memberData(),yearKey:'info-4-A' }));
+  await assertSucceeds(attempt(profileData('alice'),memberData()));
+  assert.equal((await getDoc(doc(db,'members','alice'))).data().yearKey,'info-4');
+});
+test('all four years can register and students in the same degree and year share one team key',async () => {
+  for (const year of [1,2,3,4]) {
+    const uid=`year${year}`, db=user(uid), batch=writeBatch(db);
+    batch.set(doc(db,'profiles',uid),profileData(uid,year));
+    batch.set(doc(db,'members',uid),memberData(0,year));
+    await assertSucceeds(batch.commit());
+  }
+  await register(user());
+  const members=(await getDocs(collection(user(),'members'))).docs.map(d=>d.data());
+  assert.equal(members.filter(m=>m.yearKey==='info-4').length,2);
+  assert.equal(new Set(members.map(m=>m.yearKey)).size,4);
+  assert.ok(members.every(m=>!('classKey' in m) && !('group' in m)));
 });
 test('only published campaigns can be queried and students cannot create campaigns or codes',async () => {
   const db=user();
@@ -165,6 +201,8 @@ test('a personal code updates points, receipt and attendance atomically exactly 
 test('a recipient cannot add extra points, consume a code alone or forge a receipt',async () => {
   const db=user(); await register(db); await issue(codeA);
   await assertFails(redeem(db,codeA,1000));
+  await assertFails(redeem(db,codeA,0,{ year:3,yearKey:'info-3' }));
+  await assertFails(redeem(db,codeA,0,{ degreeId:'inf',yearKey:'inf-4' }));
   await assertFails(updateDoc(doc(db,'donationCodes',codeA),{ status:'used',consumedAt:serverTimestamp() }));
   await assertFails(setDoc(doc(db,'profiles','alice','donations','campus'),{ campaignId:'campus',claimId:codeA,points:165,createdAt:serverTimestamp() }));
 });
@@ -175,4 +213,51 @@ test('expired codes and another students codes cannot be redeemed or listed',asy
   await issue(codeB,{ uid:'bob' });
   await assertFails(getDoc(doc(db,'donationCodes',codeB)));
   await assertFails(getDocs(collection(db,'donationCodes')));
+});
+
+test('REST migration removes A/B fields without losing counters, receipts or bookings and permits subsequent redemption',async () => {
+  await env.withSecurityRulesDisabled(async ctx => {
+    const db=ctx.firestore();
+    for (const [uid,group] of [['alice','A'],['bob','B']]) {
+      const { yearKey,...profile }=profileData(uid);
+      const { year,yearKey:unused,...member }=memberData(315);
+      await setDoc(doc(db,'profiles',uid),{ ...profile,group,classKey:`info-4-${group}` });
+      await setDoc(doc(db,'members',uid),{ ...member,donationCount:2,classKey:`info-4-${group}` });
+    }
+    await setDoc(doc(db,'profiles','alice','donations','past'),{ campaignId:'past',claimId:codeB,points:315,createdAt:Timestamp.now() });
+    await setDoc(doc(db,'reservations','alice'),{ campaignId:'campus',slot:'10:00',status:'reserved',updatedAt:serverTimestamp() });
+  });
+  const base='http://127.0.0.1:8080/v1/projects/demo-bloodbag/databases/(default)/documents';
+  async function rest(path, body) {
+    const response=await fetch(`${base}${path}`,{ method:body ? 'POST' : 'GET',headers:{ Authorization:'Bearer owner','Content-Type':'application/json' },...(body ? { body:JSON.stringify(body) } : {}) });
+    assert.ok(response.ok,`Emulator REST request failed: ${response.status}`);
+    return response.json();
+  }
+  const profiles=(await rest('/profiles')).documents, members=(await rest('/members')).documents;
+  const plans=planMigration(profiles,members);
+  assert.equal(plans.length,2);
+  for (const plan of plans) await rest(':commit',plan);
+  assert.deepEqual(planMigration((await rest('/profiles')).documents,(await rest('/members')).documents),[]);
+  const db=user();
+  for (const uid of ['alice','bob']) {
+    const member=(await getDoc(doc(db,'members',uid))).data();
+    assert.equal(member.points,315);
+    assert.equal(member.donationCount,2);
+    assert.equal(member.year,4);
+    assert.equal(member.yearKey,'info-4');
+    assert.equal('classKey' in member,false);
+  }
+  const profile=(await getDoc(doc(db,'profiles','alice'))).data();
+  assert.equal('group' in profile,false);
+  assert.equal('classKey' in profile,false);
+  assert.equal(profile.yearKey,'info-4');
+  assert.equal((await getDoc(doc(db,'profiles','alice','donations','past'))).data().points,315);
+  assert.equal((await getDoc(doc(db,'reservations','alice'))).data().status,'reserved');
+  // Stale plans must not overwrite any later write.
+  const conflict=await fetch(`${base}:commit`,{ method:'POST',headers:{ Authorization:'Bearer owner','Content-Type':'application/json' },body:JSON.stringify(plans[0]) });
+  assert.equal(conflict.ok,false);
+  await issue(codeA);
+  await assertSucceeds(redeem(db,codeA));
+  assert.equal((await getDoc(doc(db,'members','alice'))).data().points,480);
+  assert.equal((await getDoc(doc(db,'members','alice'))).data().yearKey,'info-4');
 });

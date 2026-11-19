@@ -28,7 +28,9 @@ import java.time.LocalTime
 import java.time.ZoneId
 
 data class LiveDegree(val id: String, val name: String, val enrolled: Int)
-data class LiveMember(val uid: String, val degreeId: String, val classKey: String, val points: Int, val donationCount: Int)
+data class LiveMember(val uid: String, val degreeId: String, val year: Int, val points: Int, val donationCount: Int) {
+    val yearKey get() = "$degreeId-$year"
+}
 data class LiveCampaign(val id: String, val title: String, val location: String, val startAt: Timestamp, val endAt: Timestamp, val slots: List<String>, val published: Boolean = true)
 data class LiveStudent(val uid: String, val profile: Profile)
 data class ManagedReservation(val uid: String, val campaignId: String, val slot: String, val status: String)
@@ -148,7 +150,9 @@ class FirebaseRepository {
         registrations += db.collection("members").addSnapshotListener { docs, error ->
             if (error != null) failed(error)
             else if (auth.currentUser?.uid == uid) _snapshot.update { it.copy(members = docs?.documents.orEmpty().map { d ->
-                LiveMember(d.id, d.getString("degreeId").orEmpty(), d.getString("classKey").orEmpty(), d.getLong("points")?.toInt() ?: 0, d.getLong("donationCount")?.toInt() ?: 0)
+                // Read old memberships during migration without splitting a year into A/B teams.
+                val year = d.getLong("year")?.toInt() ?: d.getString("classKey")?.substringBeforeLast('-')?.substringAfterLast('-')?.toIntOrNull() ?: 0
+                LiveMember(d.id, d.getString("degreeId").orEmpty(), year, d.getLong("points")?.toInt() ?: 0, d.getLong("donationCount")?.toInt() ?: 0)
             }) }
         }
         val campaignQuery = if (admin) db.collection("campaigns") else db.collection("campaigns").whereEqualTo("published", true)
@@ -174,14 +178,15 @@ class FirebaseRepository {
         }
     }
 
-    suspend fun createProfile(name: String, degreeId: String, year: Int, group: String) {
+    suspend fun createProfile(name: String, degreeId: String, year: Int) {
         val user = requireNotNull(auth.currentUser)
         require(user.isEmailVerified) { "Verifica el correu abans de crear el perfil." }
         require(name.trim().isNotEmpty() && name.trim().length <= 60)
-        val profile = Profile(name.trim(), user.email.orEmpty(), degreeId, year, group)
+        require(degreeId.isNotBlank() && year in 1..4)
+        val profile = Profile(name.trim(), user.email.orEmpty(), degreeId, year)
         val privateData = mapOf("name" to profile.name, "email" to profile.email, "degreeId" to degreeId, "year" to year,
-            "group" to group, "classKey" to profile.classKey, "createdAt" to FieldValue.serverTimestamp())
-        val publicData = mapOf("degreeId" to degreeId, "classKey" to profile.classKey, "points" to 0, "donationCount" to 0,
+            "yearKey" to profile.yearKey, "createdAt" to FieldValue.serverTimestamp())
+        val publicData = mapOf("degreeId" to degreeId, "year" to year, "yearKey" to profile.yearKey, "points" to 0, "donationCount" to 0,
             "lastClaimId" to "", "updatedAt" to FieldValue.serverTimestamp())
         db.runBatch { batch ->
             batch.set(db.collection("profiles").document(user.uid), privateData)
@@ -274,8 +279,8 @@ class FirebaseRepository {
     }
     private fun readProfile(doc: DocumentSnapshot): Profile? = runCatching {
         Profile(doc.getString("name").orEmpty(), doc.getString("email").orEmpty(), doc.getString("degreeId").orEmpty(),
-            doc.getLong("year")!!.toInt(), doc.getString("group").orEmpty())
-            .takeIf { it.degreeId.isNotBlank() && it.year in 1..4 && it.group in listOf("A", "B") }
+            doc.getLong("year")!!.toInt())
+            .takeIf { it.degreeId.isNotBlank() && it.year in 1..4 }
     }.getOrNull()
 }
 

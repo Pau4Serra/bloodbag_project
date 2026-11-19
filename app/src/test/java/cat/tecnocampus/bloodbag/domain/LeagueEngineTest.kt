@@ -48,13 +48,19 @@ class LeagueEngineTest {
         assertEquals(initial, LeagueEngine.redeem(initial, "INVALID", today).state)
         assertEquals(initial, LeagueEngine.reserve(initial, "campus-tardor", "18:00").state)
     }
-    @Test fun `weighted degree and absolute class rankings include earned points`() {
+    @Test fun `weighted degree and absolute year rankings include earned points`() {
         val state = LeagueEngine.redeem(initial, "DEMO-2026", today).state
         val degree = LeagueEngine.ranking(state, false).first { it.isMine }
         assertEquals(4290, degree.points)
         assertEquals(4290.0 / 360, degree.score, 0.0001)
         assertEquals(1630, LeagueEngine.ranking(state, true).first { it.isMine }.points)
-        val newClass = state.copy(profile = Profile(degreeId = "av", year = 1, group = "B"))
-        assertEquals(150, LeagueEngine.ranking(newClass, true).first { it.isMine }.points)
+        val newYear = state.copy(profile = Profile(degreeId = "av", year = 1))
+        assertEquals(150, LeagueEngine.ranking(newYear, true).first { it.isMine }.points)
+    }
+    @Test fun `year team keys distinguish degrees and years without a group`() {
+        assertEquals("info-4", Profile().yearKey)
+        assertNotEquals(Profile().yearKey, Profile(year = 3).yearKey)
+        assertNotEquals(Profile().yearKey, Profile(degreeId = "inf").yearKey)
+        assertEquals(listOf("1r curs", "2n curs", "3r curs", "4t curs"), (1..4).map(::yearLabel))
     }
 }

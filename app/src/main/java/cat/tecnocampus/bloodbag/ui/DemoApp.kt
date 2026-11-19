@@ -105,7 +105,7 @@ import cat.tecnocampus.bloodbag.domain.QrTokens
             Text("Emet primer un QR des del panell Admin. Els codis són personals i només puntuen una vegada per campanya.",fontSize = 12.sp,color = Muted)
             message?.let { Text(it,color = DonationRed,fontSize = 12.sp) }
         }
-    },confirmButton = { TextButton({ perform { val points = repository.redeem(uid,code); codeDialog = false; message = "+$points punts! La demo ja ha actualitzat el grau i la classe." } },enabled = code.isNotBlank()) { Text("Valida") } },dismissButton = { TextButton({ codeDialog = false }) { Text("Torna") } })
+    },confirmButton = { TextButton({ perform { val points = repository.redeem(uid,code); codeDialog = false; message = "+$points punts! La demo ja ha actualitzat el grau i el curs." } },enabled = code.isNotBlank()) { Text("Valida") } },dismissButton = { TextButton({ codeDialog = false }) { Text("Torna") } })
     campaign?.let { c -> AlertDialog(onDismissRequest = { campaign = null },title = { Text("Tria el teu moment.") },text = {
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(c.title); Text(campusDate(c.startAt),fontSize = 12.sp,color = Muted)

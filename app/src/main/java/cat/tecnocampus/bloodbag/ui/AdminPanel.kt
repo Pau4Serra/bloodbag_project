@@ -96,7 +96,7 @@ import java.time.ZoneId
             2 -> {
                 ActionButton("Escaneja el QR de l’estudiant",scan,enabled = !busy,icon = Symbol.Code)
                 LiveChoice("Estudiant",data.students.firstOrNull { it.uid == selectedUid }?.profile?.name ?: "Selecciona un estudiant",
-                    data.students.map { it.uid to "${it.profile.name} · ${it.profile.classLabel}" }) { selectedUid = it; confirmed = false }
+                    data.students.map { s -> s.uid to "${s.profile.name} · ${s.profile.yearLabel} · ${data.degrees.firstOrNull { it.id == s.profile.degreeId }?.name.orEmpty()}" }) { selectedUid = it; confirmed = false }
                 LiveChoice("Campanya",data.campaigns.firstOrNull { it.id == selectedCampaign }?.title ?: "Selecciona una campanya publicada",
                     data.campaigns.filter { it.published && it.endAt > com.google.firebase.Timestamp.now() }.map { it.id to it.title }) { selectedCampaign = it; confirmed = false }
                 data.students.firstOrNull { it.uid == selectedUid }?.let { student ->
@@ -106,6 +106,7 @@ import java.time.ZoneId
                     Panel {
                         Text(student.profile.name,fontSize = 20.sp,fontWeight = FontWeight.Medium)
                         Text(student.profile.email,fontSize = 12.sp,color = Muted)
+                        Text("${student.profile.yearLabel} · ${data.degrees.firstOrNull { it.id == student.profile.degreeId }?.name.orEmpty()}",fontSize = 12.sp,color = Muted)
                         Text("100 punts per donació${if (first) " + 50 per primera donació a la lliga" else ""}${if (reserved) " + 15 per reserva" else ""}.",fontSize = 13.sp)
                     }
                 }

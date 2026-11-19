@@ -18,8 +18,8 @@ class DemoEngineTest {
         assertEquals("attended",done.reservations.first { it.uid == uid }.status)
         assertEquals(165,done.receipts.filter { it.uid == uid }.sumOf { it.points })
         val profile = done.students.first { it.uid == uid }.profile
-        val classIds = done.students.filter { it.profile.classKey == profile.classKey }.map { it.uid }
-        assertEquals(seed.receipts.filter { it.uid in classIds }.sumOf { it.points }+165,done.receipts.filter { it.uid in classIds }.sumOf { it.points })
+        val yearIds = done.students.filter { it.profile.yearKey == profile.yearKey }.map { it.uid }
+        assertEquals(seed.receipts.filter { it.uid in yearIds }.sumOf { it.points }+165,done.receipts.filter { it.uid in yearIds }.sumOf { it.points })
         rejected { DemoEngine.redeem(done,uid,raw,now+2) }
         rejected { DemoEngine.issue(done,uid,"demo-campus","F".repeat(32),now+3) }
     }
@@ -52,5 +52,13 @@ class DemoEngineTest {
         assertEquals(6,seed.students.map { it.profile.degreeId }.distinct().size)
         assertTrue(seed.campaigns.filter { it.id != "demo-anterior" }.all { it.end > now })
         assertTrue(seed.receipts.none { it.uid == uid })
+    }
+    @Test fun previouslySeparateGroupsShareOneYearTeam() {
+        val seed = DemoEngine.seed(now)
+        val nursing = seed.students.filter { it.profile.degreeId == "inf" && it.profile.year == 2 }
+        assertEquals(2,nursing.size)
+        assertEquals(1,nursing.map { it.profile.yearKey }.distinct().size)
+        val ids = nursing.map { it.uid }
+        assertEquals(330,seed.receipts.filter { it.uid in ids }.sumOf { it.points })
     }
 }

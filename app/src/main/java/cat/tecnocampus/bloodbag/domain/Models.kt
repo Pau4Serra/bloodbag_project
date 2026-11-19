@@ -13,10 +13,11 @@ val degrees = listOf(
     Degree("av", "Mitjans Audiovisuals", "Audiovisuals", 320, 2240)
 )
 val bloodGroups = listOf("No ho sé", "A+", "A−", "B+", "B−", "AB+", "AB−", "O+", "O−")
-data class Profile(val name: String = "Pau", val email: String = "pau@tecnocampus.cat", val degreeId: String = "info", val year: Int = 4, val group: String = "A") {
+fun yearLabel(year: Int) = "${year}${when (year) { 1, 3 -> "r"; 2 -> "n"; else -> "t" }} curs"
+data class Profile(val name: String = "Pau", val email: String = "pau@tecnocampus.cat", val degreeId: String = "info", val year: Int = 4) {
     val degree get() = degrees.first { it.id == degreeId }
-    val classLabel get() = "${year}${if (year == 1) "r" else if (year == 2) "n" else if (year == 3) "r" else "t"} $group"
-    val classKey get() = "$degreeId-$year-$group"
+    val yearLabel get() = yearLabel(year)
+    val yearKey get() = "$degreeId-$year"
 }
 data class Movement(val title: String, val points: Int, val date: String)
 data class Donation(val campaignId: String, val date: String)
@@ -45,24 +46,24 @@ data class ActionResult(val state: AppState, val message: String, val success: B
 object LeagueEngine {
     fun validInstitutionalEmail(email: String): Boolean = Regex("^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@(?:edu\\.)?tecnocampus\\.cat$", RegexOption.IGNORE_CASE).matches(email.trim())
 
-    fun ranking(state: AppState, byClass: Boolean): List<RankingEntry> {
+    fun ranking(state: AppState, byYear: Boolean): List<RankingEntry> {
         val profile = state.profile ?: Profile()
-        val rows = if (!byClass) degrees.map { degree ->
+        val rows = if (!byYear) degrees.map { degree ->
             val points = degree.basePoints + if (degree.id == profile.degreeId) state.points else 0
             RankingEntry(degree.id, degree.shortName, "${degree.enrolled} estudiants", points, points.toDouble() / degree.enrolled, degree.id == profile.degreeId)
         } else {
             val samples = listOf(
-                Triple("inf-2-A", "2n A · Infermeria", 1820),
-                Triple("ade-3-A", "3r A · ADE", 1640),
-                Triple("info-4-A", "4t A · Informàtica", 1480),
-                Triple("mkt-2-B", "2n B · Màrqueting", 1310),
-                Triple("cafe-1-A", "1r A · CAFE", 1150),
-                Triple("av-3-B", "3r B · Audiovisuals", 980)
+                Triple("inf-2", "2n curs · Infermeria", 1820),
+                Triple("ade-3", "3r curs · ADE", 1640),
+                Triple("info-4", "4t curs · Informàtica", 1480),
+                Triple("mkt-2", "2n curs · Màrqueting", 1310),
+                Triple("cafe-1", "1r curs · CAFE", 1150),
+                Triple("av-3", "3r curs · Audiovisuals", 980)
             )
-            val withMine = if (samples.any { it.first == profile.classKey }) samples else samples + Triple(profile.classKey, "${profile.classLabel} · ${profile.degree.shortName}", 0)
+            val withMine = if (samples.any { it.first == profile.yearKey }) samples else samples + Triple(profile.yearKey, "${profile.yearLabel} · ${profile.degree.shortName}", 0)
             withMine.map { (id, name, base) ->
-                val points = base + if (id == profile.classKey) state.points else 0
-                RankingEntry(id, name, "Punts de classe", points, points.toDouble(), id == profile.classKey)
+                val points = base + if (id == profile.yearKey) state.points else 0
+                RankingEntry(id, name, "Punts de curs", points, points.toDouble(), id == profile.yearKey)
             }
         }
         return rows.sortedWith(compareByDescending<RankingEntry> { it.score }.thenBy { it.name })
@@ -100,6 +101,6 @@ object LeagueEngine {
             donations = state.donations + Donation(campaignId, today.toString()),
             usedCodes = state.usedCodes + code,
             reservation = if (attended) null else state.reservation
-        ), "+$total punts! La teva classe ja suma el teu gest. Validació de demostració.", true)
+        ), "+$total punts! El teu curs ja suma el teu gest. Validació de demostració.", true)
     }
 }

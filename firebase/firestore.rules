@@ -18,13 +18,12 @@ service cloud.firestore {
     function receiptPath(uid, campaignId) { return /databases/$(database)/documents/profiles/$(uid)/donations/$(campaignId); }
 
     function validProfile(d) {
-      return d.keys().hasOnly(['name', 'email', 'degreeId', 'year', 'group', 'classKey', 'createdAt'])
+      return d.keys().hasOnly(['name', 'email', 'degreeId', 'year', 'yearKey', 'createdAt'])
         && d.name is string && d.name.size() > 0 && d.name.size() <= 60
         && d.email == request.auth.token.email
         && d.degreeId is string && exists(/databases/$(database)/documents/degrees/$(d.degreeId))
         && d.year is int && d.year >= 1 && d.year <= 4
-        && d.group in ['A', 'B']
-        && d.classKey == d.degreeId + '-' + string(d.year) + '-' + d.group
+        && d.yearKey == d.degreeId + '-' + string(d.year)
         && d.createdAt == request.time;
     }
     function validClaim(id, uid) {
@@ -69,9 +68,10 @@ service cloud.firestore {
       // No name, email, health information or blood group is exposed here.
       allow read: if campus() || admin();
       allow create: if mine(uid)
-        && request.resource.data.keys().hasOnly(['degreeId', 'classKey', 'points', 'donationCount', 'lastClaimId', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['degreeId', 'year', 'yearKey', 'points', 'donationCount', 'lastClaimId', 'updatedAt'])
         && request.resource.data.degreeId == getAfter(profilePath(uid)).data.degreeId
-        && request.resource.data.classKey == getAfter(profilePath(uid)).data.classKey
+        && request.resource.data.year == getAfter(profilePath(uid)).data.year
+        && request.resource.data.yearKey == getAfter(profilePath(uid)).data.yearKey
         && request.resource.data.points == 0 && request.resource.data.donationCount == 0
         && request.resource.data.lastClaimId == '' && request.resource.data.updatedAt == request.time;
       allow update: if mine(uid)

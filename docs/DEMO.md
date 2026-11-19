@@ -2,14 +2,14 @@
 
 ## Abans de presentar
 
-Instal·la `output/Bloodbag-Project-v0.4-debug.apk` i obre **Explora la demostració**. Prem **Demo → Reinicia les dades de la demo**. Això prepara vuit estudiants ficticis, sis graus, cens de mostra, dues campanyes futures i un esborrany. Les dates es calculen de nou quan es reinicia, de manera que la presentació no depèn del novembre de 2026.
+Instal·la `output/Bloodbag-Project-v0.4-cursos-debug.apk` i obre **Explora la demostració**. Prem **Demo → Reinicia les dades de la demo**. Això prepara vuit estudiants ficticis, sis graus, cens de mostra, dues campanyes futures i un esborrany. Les dates es calculen de nou quan es reinicia, de manera que la presentació no depèn del novembre de 2026.
 
-El perfil inicial és Pau Serra, de 4t A d’Enginyeria Informàtica, amb zero punts. La lliga ja conté altres equips i una campanya anterior perquè el canvi sigui visible. Totes aquestes xifres són fictícies.
+El perfil inicial és Pau Serra, de 4t curs d’Enginyeria Informàtica, amb zero punts. La lliga ja conté altres equips i una campanya anterior perquè el canvi sigui visible. Totes aquestes xifres són fictícies. No hi ha separació per grups A/B: Laia i Pol sumen junts a 2n curs d’Infermeria (330 punts inicials).
 
 ## Recorregut amb un únic mòbil
 
 1. **Inici:** presenta el projecte i els totals del campus.
-2. **Lliga:** mostra les dues classificacions, per graus i per classes. Explica el cens ponderat.
+2. **Lliga:** mostra les dues classificacions, **Per graus** i **Per cursos**. Explica el cens ponderat per grau i els punts totals per curs.
 3. **Perfil → Mostra el meu QR d’estudiant:** és un identificador per al personal de la campanya. No concedeix punts.
 4. **Dona:** tria la campanya «El campus que dona vida», reserva les 10:00 i comprova la reserva.
 5. **Admin:** entra al panell simulat. A **Resum**, mostra estudiants, reserves i cens. A **Campanyes**, mostra l’esborrany i el formulari de creació/publicació.

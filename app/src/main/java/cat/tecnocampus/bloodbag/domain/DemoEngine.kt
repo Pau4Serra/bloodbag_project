@@ -28,14 +28,14 @@ object DemoEngine {
                 day.atTime(14,0).atZone(zone).toInstant().toEpochMilli(),listOf("09:00","09:30","10:00","10:30","11:00","11:30","12:00","12:30","13:00","13:30"),published)
         }
         val students = listOf(
-            DemoStudent(MAIN_STUDENT, Profile("Pau Serra","pau.demo@edu.tecnocampus.cat","info",4,"A")),
-            DemoStudent("demo-laia",Profile("Laia Soler","laia.demo@edu.tecnocampus.cat","inf",2,"A")),
-            DemoStudent("demo-marc",Profile("Marc Riera","marc.demo@edu.tecnocampus.cat","ade",3,"A")),
-            DemoStudent("demo-nora",Profile("Nora Puig","nora.demo@edu.tecnocampus.cat","mkt",2,"B")),
-            DemoStudent("demo-arnau",Profile("Arnau Costa","arnau.demo@edu.tecnocampus.cat","cafe",1,"A")),
-            DemoStudent("demo-julia",Profile("Júlia Vidal","julia.demo@edu.tecnocampus.cat","av",3,"B")),
-            DemoStudent("demo-aina",Profile("Aina Martí","aina.demo@edu.tecnocampus.cat","info",4,"A")),
-            DemoStudent("demo-pol",Profile("Pol Ferrer","pol.demo@edu.tecnocampus.cat","inf",2,"B"))
+            DemoStudent(MAIN_STUDENT, Profile("Pau Serra","pau.demo@edu.tecnocampus.cat","info",4)),
+            DemoStudent("demo-laia",Profile("Laia Soler","laia.demo@edu.tecnocampus.cat","inf",2)),
+            DemoStudent("demo-marc",Profile("Marc Riera","marc.demo@edu.tecnocampus.cat","ade",3)),
+            DemoStudent("demo-nora",Profile("Nora Puig","nora.demo@edu.tecnocampus.cat","mkt",2)),
+            DemoStudent("demo-arnau",Profile("Arnau Costa","arnau.demo@edu.tecnocampus.cat","cafe",1)),
+            DemoStudent("demo-julia",Profile("Júlia Vidal","julia.demo@edu.tecnocampus.cat","av",3)),
+            DemoStudent("demo-aina",Profile("Aina Martí","aina.demo@edu.tecnocampus.cat","info",4)),
+            DemoStudent("demo-pol",Profile("Pol Ferrer","pol.demo@edu.tecnocampus.cat","inf",2))
         )
         val past = campaign("demo-anterior","Campanya anterior · mostra",-35)
         return DemoWorld(students,listOf(campaign("demo-campus","El campus que dona vida",1),campaign("demo-seguent","Una nova oportunitat per sumar",8),

@@ -1,6 +1,7 @@
 package cat.tecnocampus.bloodbag
 
 import android.graphics.Bitmap
+import android.Manifest
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.espresso.Espresso.onView
@@ -10,6 +11,7 @@ import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.rule.GrantPermissionRule
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -18,6 +20,7 @@ import java.io.File
 @RunWith(AndroidJUnit4::class)
 class DemoFlowTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+    @get:Rule val cameraPermission: GrantPermissionRule = GrantPermissionRule.grant(Manifest.permission.CAMERA)
     private fun waitFor(text: String) = compose.waitUntil(20000) { compose.onAllNodesWithText(text,substring = true).fetchSemanticsNodes().isNotEmpty() }
     private fun click(text: String, scroll: Boolean = false) { val n = compose.onNodeWithText(text); if(scroll) n.performScrollTo(); n.performClick() }
     private fun capture(name: String) {
@@ -61,8 +64,11 @@ class DemoFlowTest {
         waitFor("165 punts solidaris")
         click("Lliga"); waitFor("315 punts totals")
         capture("demo-league.png")
-        click("Per classes")
-        waitFor("Grup A")
+        click("Per cursos")
+        waitFor("2n curs")
+        compose.onAllNodesWithText("2n curs").assertCountEquals(2) // Nursing and Marketing, not A/B splits.
+        compose.onAllNodesWithText("Grup A").assertCountEquals(0)
+        capture("demo-league-years.png")
         click("Admin")
         click("Reinicia tota la demostració",true); click("Reinicia la demo")
         waitFor("Hola, Pau!")

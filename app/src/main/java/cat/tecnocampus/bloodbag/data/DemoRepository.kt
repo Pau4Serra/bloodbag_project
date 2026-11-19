@@ -27,7 +27,7 @@ class DemoRepository(context: Context) {
         fun timestamp(ms: Long) = Timestamp(Date(ms))
         return FirebaseSnapshot(loading = false,profile = w.students.firstOrNull { it.uid == uid }?.profile,
             degrees = degrees.map { LiveDegree(it.id,it.name,w.census[it.id] ?: 0) },
-            members = w.students.map { s -> val receipts = w.receipts.filter { it.uid == s.uid }; LiveMember(s.uid,s.profile.degreeId,s.profile.classKey,receipts.sumOf { it.points },receipts.size) },
+            members = w.students.map { s -> val receipts = w.receipts.filter { it.uid == s.uid }; LiveMember(s.uid,s.profile.degreeId,s.profile.year,receipts.sumOf { it.points },receipts.size) },
             campaigns = w.campaigns.filter { admin || (it.published && it.end > System.currentTimeMillis()) }.sortedBy { it.start }
                 .map { LiveCampaign(it.id,it.title,it.location,timestamp(it.start),timestamp(it.end),it.slots,it.published) },
             reservation = w.reservations.firstOrNull { it.uid == uid && it.status == "reserved" }?.let { LiveReservation(it.campaignId,it.slot,it.status) },
@@ -64,7 +64,7 @@ class DemoRepository(context: Context) {
 
     private fun array(items: List<JSONObject>) = JSONArray(items)
     private fun JSONArray.objects() = (0 until length()).map { getJSONObject(it) }
-    private fun profile(p: Profile) = JSONObject().put("name",p.name).put("email",p.email).put("degree",p.degreeId).put("year",p.year).put("group",p.group)
+    private fun profile(p: Profile) = JSONObject().put("name",p.name).put("email",p.email).put("degree",p.degreeId).put("year",p.year)
     private fun encode(w: DemoWorld) = JSONObject().put("students",array(w.students.map { JSONObject().put("uid",it.uid).put("profile",profile(it.profile)) }))
         .put("campaigns",array(w.campaigns.map { JSONObject().put("id",it.id).put("title",it.title).put("location",it.location).put("start",it.start).put("end",it.end).put("slots",JSONArray(it.slots)).put("published",it.published) }))
         .put("reservations",array(w.reservations.map { JSONObject().put("uid",it.uid).put("campaign",it.campaignId).put("slot",it.slot).put("status",it.status) }))
@@ -72,7 +72,8 @@ class DemoRepository(context: Context) {
         .put("codes",array(w.codes.map { JSONObject().put("raw",it.raw).put("uid",it.uid).put("campaign",it.campaignId).put("points",it.points).put("expires",it.expires).put("used",it.used) }))
         .put("census",JSONObject(w.census))
     private fun decode(j: JSONObject): DemoWorld = DemoWorld(
-        students = j.getJSONArray("students").objects().map { val p = it.getJSONObject("profile"); DemoStudent(it.getString("uid"),Profile(p.getString("name"),p.getString("email"),p.getString("degree"),p.getInt("year"),p.getString("group"))) },
+        // Legacy group fields are deliberately ignored; existing receipts and reservations survive.
+        students = j.getJSONArray("students").objects().map { val p = it.getJSONObject("profile"); DemoStudent(it.getString("uid"),Profile(p.getString("name"),p.getString("email"),p.getString("degree"),p.getInt("year"))) },
         campaigns = j.getJSONArray("campaigns").objects().map { val a = it.getJSONArray("slots"); DemoCampaign(it.getString("id"),it.getString("title"),it.getString("location"),it.getLong("start"),it.getLong("end"),(0 until a.length()).map(a::getString),it.getBoolean("published")) },
         reservations = j.getJSONArray("reservations").objects().map { DemoReservation(it.getString("uid"),it.getString("campaign"),it.getString("slot"),it.getString("status")) },
         receipts = j.getJSONArray("receipts").objects().map { DemoReceipt(it.getString("uid"),it.getString("campaign"),it.getInt("points"),it.getLong("at")) },

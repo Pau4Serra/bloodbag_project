@@ -76,7 +76,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("El teu grau. La teva classe.\nUna mateixa causa.", fontSize = 25.sp, lineHeight = 30.sp, fontWeight = FontWeight.Medium, letterSpacing = (-.5).sp)
+                Text("El teu grau. El teu curs.\nUna mateixa causa.", fontSize = 25.sp, lineHeight = 30.sp, fontWeight = FontWeight.Medium, letterSpacing = (-.5).sp)
                 Text("Dona sang i suma al teu equip. Fem del TecnoCampus una comunitat encara més solidària.", fontSize = 14.sp, lineHeight = 21.sp, color = Muted)
             }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -98,27 +98,23 @@ class MainActivity : ComponentActivity() {
     var email by rememberSaveable { mutableStateOf("") }
     var degree by rememberSaveable { mutableStateOf("info") }
     var year by rememberSaveable { mutableStateOf("1") }
-    var group by rememberSaveable { mutableStateOf("A") }
     var attempted by rememberSaveable { mutableStateOf(false) }
     val validEmail = LeagueEngine.validInstitutionalEmail(email)
     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         TextButton(onBack, contentPadding = PaddingValues(0.dp)) { Text("← Torna") }
         Brand(compact = true)
         Text("Troba el teu equip.", fontSize = 31.sp, fontWeight = FontWeight.Light, letterSpacing = (-1).sp)
-        Text("Comença amb el teu grau i la teva classe. No cal haver donat sang abans.", color = Muted, fontSize = 13.sp, lineHeight = 20.sp)
+        Text("Comença amb el teu grau i el teu curs. No cal haver donat sang abans.", color = Muted, fontSize = 13.sp, lineHeight = 20.sp)
         OutlinedTextField(name, { name = it.take(60) }, label = { Text("Nom") }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), isError = attempted && name.isBlank())
         OutlinedTextField(email, { email = it.take(120) }, label = { Text("Correu institucional") }, placeholder = { Text("nom@edu.tecnocampus.cat") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
             modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), isError = attempted && !validEmail,
             supportingText = { Text(if (attempted && !validEmail) "Utilitza un correu @edu.tecnocampus.cat o @tecnocampus.cat" else "Es comprova el format; el correu no es verifica a la demo.") })
         ChoiceField("Grau", degrees.first { it.id == degree }.name, degrees.map { it.id to it.name }) { degree = it }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.weight(1f)) { ChoiceField("Curs", year, (1..4).map { "$it" to "$it" }) { year = it } }
-            Box(Modifier.weight(1f)) { ChoiceField("Grup", group, listOf("A" to "A", "B" to "B")) { group = it } }
-        }
+        ChoiceField("Curs", yearLabel(year.toInt()), (1..4).map { "$it" to yearLabel(it) }) { year = it }
         Text("El perfil i les dades opcionals es desen només en aquest dispositiu. Pots esborrar-ho tot des del perfil. No es crea cap compte oficial.", fontSize = 11.sp, lineHeight = 17.sp, color = Muted)
         ActionButton("Entra a la lliga", {
             attempted = true
-            if (name.isNotBlank() && validEmail) onRegister(Profile(name.trim(), email.trim().lowercase(Locale.ROOT), degree, year.toInt(), group), true)
+            if (name.isNotBlank() && validEmail) onRegister(Profile(name.trim(), email.trim().lowercase(Locale.ROOT), degree, year.toInt()), true)
         })
     }
 }

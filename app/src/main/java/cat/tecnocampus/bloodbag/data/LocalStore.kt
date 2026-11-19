@@ -11,8 +11,8 @@ class LocalStore(context: Context) {
     fun load(): AppState = runCatching {
         val root = JSONObject(prefs.getString("state", "{}") ?: "{}")
         val user = root.optJSONObject("profile")
-        val profile = user?.let { Profile(it.getString("name"), it.getString("email"), it.getString("degree"), it.getInt("year"), it.getString("group")) }
-        if (profile != null && (degrees.none { it.id == profile.degreeId } || profile.year !in 1..4 || profile.group !in listOf("A", "B"))) return@runCatching AppState()
+        val profile = user?.let { Profile(it.getString("name"), it.getString("email"), it.getString("degree"), it.getInt("year")) }
+        if (profile != null && (degrees.none { it.id == profile.degreeId } || profile.year !in 1..4)) return@runCatching AppState()
         val movements = root.optJSONArray("movements").objects().map { Movement(it.getString("title"), it.getInt("points"), it.getString("date")) }
         val donations = root.optJSONArray("donations").objects().map { Donation(it.getString("campaign"), it.getString("date")) }
         val codes = root.optJSONArray("codes") ?: JSONArray()
@@ -23,7 +23,7 @@ class LocalStore(context: Context) {
 
     fun save(state: AppState) {
         val root = JSONObject().apply {
-            state.profile?.let { put("profile", JSONObject().put("name", it.name).put("email", it.email).put("degree", it.degreeId).put("year", it.year).put("group", it.group)) }
+            state.profile?.let { put("profile", JSONObject().put("name", it.name).put("email", it.email).put("degree", it.degreeId).put("year", it.year)) }
             put("blood", state.bloodGroup); put("bloodRewarded", state.bloodRewarded)
             put("firstEver", state.firstEverDonation); put("shared", state.ambassadorShared)
             put("movements", JSONArray().apply { state.movements.forEach { put(JSONObject().put("title", it.title).put("points", it.points).put("date", it.date)) } })

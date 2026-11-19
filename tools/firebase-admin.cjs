@@ -4,7 +4,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const crypto = require('node:crypto');
 const PROJECT = 'bloodbag-project';
-const ACCOUNT = 'pserrac@edu.tecnocampus.cat';
+const ACCOUNT = 'nsarinenav@edu.tecnocampus.cat';
 const candidates = [process.env.FIREBASE_TOOLS_DIR, path.join(__dirname, '../backend/node_modules/firebase-tools'), process.env.APPDATA && path.join(process.env.APPDATA, 'npm/node_modules/firebase-tools'), '/usr/local/lib/node_modules/firebase-tools'].filter(Boolean);
 const cli = candidates.find(p => fs.existsSync(path.join(p, 'lib/auth.js')));
 if (!cli) throw new Error('Instal·la firebase-tools o defineix FIREBASE_TOOLS_DIR.');
@@ -125,4 +125,5 @@ async function main() {
   const config = await identity.get(`/admin/v2/projects/${PROJECT}/config`, { skipLog: { resBody: true } });
   console.log(JSON.stringify({ project: PROJECT, operator: ACCOUNT, emailPasswordEnabled: config.body.signIn?.email?.enabled === true, passwordRequired: config.body.signIn?.email?.passwordRequired === true }, null, 2));
 }
-main().catch(e => { console.error(e.message || String(e)); process.exitCode = 1; });
+module.exports = { PROJECT, ACCOUNT, client };
+if (require.main === module) main().catch(e => { console.error(e.message || String(e)); process.exitCode = 1; });

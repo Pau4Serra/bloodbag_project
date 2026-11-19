@@ -3,7 +3,7 @@
 ## Configuració activa
 
 - Projecte: `bloodbag-project`, aplicació Android `cat.tecnocampus.bloodbag`.
-- Operador: `pserrac@edu.tecnocampus.cat`. Les ordres especifiquen el compte per no utilitzar accidentalment un altre compte de la CLI.
+- Operador: `nsarinenav@edu.tecnocampus.cat`. Les ordres especifiquen el compte per no utilitzar accidentalment un altre compte de la CLI.
 - Authentication: correu i contrasenya; verificació del correu obligatòria a l’app i a les regles.
 - Firestore `(default)`, Standard, `europe-southwest1` (Madrid), nivell gratuït. No s’ha canviat la facturació.
 - Regles versionades a `firebase/firestore.rules`, sense mode de prova obert.
@@ -15,8 +15,8 @@ La configuració s’ha fet amb Firebase CLI i les API de Firebase, sense contro
 
 ```powershell
 firebase login:list
-firebase deploy --only auth --project bloodbag-project --account pserrac@edu.tecnocampus.cat
-firebase deploy --only firestore:rules,firestore:indexes --project bloodbag-project --account pserrac@edu.tecnocampus.cat
+firebase deploy --only auth --project bloodbag-project --account nsarinenav@edu.tecnocampus.cat
+firebase deploy --only firestore:rules,firestore:indexes --project bloodbag-project --account nsarinenav@edu.tecnocampus.cat
 node tools/firebase-admin.cjs status
 node tools/firebase-admin.cjs audit
 ```
@@ -29,15 +29,44 @@ El helper reutilitza Firebase CLI instal·lat globalment. Si no el troba, define
 
 | Ruta | Contingut | Accés des de l’app |
 | --- | --- | --- |
-| `profiles/{uid}` | Nom, correu, grau, curs i grup | Propietari verificat i administradors autoritzats |
+| `profiles/{uid}` | Nom, correu, grau, curs i `yearKey` | Propietari verificat i administradors autoritzats |
 | `profiles/{uid}/donations/{campaignId}` | Rebut i punts de donació | Propietari i administradors; creació amb transacció vàlida |
-| `members/{uid}` | Grau, classe, punts i comptador | Lectura institucional o administració; sense noms o correus |
+| `members/{uid}` | Grau, curs, `yearKey`, punts i comptador | Lectura institucional o administració; sense noms o correus |
 | `degrees/{id}` | Nom i cens oficial de matriculats | Lectura verificada; escriptura administrativa |
 | `campaigns/{id}` | Dates, lloc, franges i publicació | Estudiants: publicades; administració: totes i escriptura validada |
 | `reservations/{uid}` | Una reserva actual, amb estat | Propietari i administradors; reserva/cancel·lació del propietari |
 | `donationCodes/{sha256}` | Destinatari, campanya, punts i caducitat | Lectura puntual del destinatari; sense llistat; consum atòmic |
 
-Un perfil nou sempre comença amb zero punts. El client no pot canviar grau o classe després de crear-lo per traslladar punts entre equips; les correccions corresponen a l’organització.
+Un perfil nou sempre comença amb zero punts. El client no pot canviar grau o curs després de crear-lo per traslladar punts entre equips; les correccions corresponen a l’organització. `yearKey` és sempre `{degreeId}-{year}`, per exemple `info-4`; ja no es desen `group` ni `classKey`. Els antics grups A/B d’un mateix grau i curs comparteixen equip. La classificació per cursos suma punts totals; el cens continua essent per grau.
+
+L’[esquema complet](DATABASE_SCHEMA.md) detalla els tipus, les relacions i les restriccions.
+
+### Migració de classes a cursos
+
+Amb Firebase CLI autenticada amb l’operador indicat, executa primer la comprovació sense escriptures i les proves:
+
+```powershell
+node tools/firestore-year-migration.cjs --dry-run
+npm --prefix backend run test:migration
+firebase emulators:exec --only firestore --project demo-bloodbag "npm --prefix backend run test:rules"
+```
+
+La migració és idempotent i modifica només `year`, `yearKey`, `group` i `classKey` dels parells perfil/membre. Elimina els dos camps antics, conserva els saldos, les dates, els historials i les reserves, i rebutja parells incomplets o incoherents abans d’escriure. Desa els documents originals en un fitxer privat de còpia local a `%LOCALAPPDATA%/Temp/opencode`, fora del repositori; no el comparteixis ni el pugis a Artifacts. Cada parell s’actualitza atòmicament amb precondicions `updateTime`; si hi ha una escriptura concurrent, s’atura sense sobreescriure-la i es pot tornar a executar. Si s’atura a mig procés, els parells ja migrats no es tornen a modificar.
+
+Ordre de desplegament: prepara i prova l’APK actualitzat; migra els documents; desplega les regles estrictes i distribueix l’APK. Evita altes amb l’APK antiga durant aquesta finestra i repeteix la comprovació després de desplegar:
+
+```powershell
+node tools/firestore-year-migration.cjs --apply
+firebase deploy --only firestore:rules --project bloodbag-project --account nsarinenav@edu.tecnocampus.cat
+node tools/firestore-year-migration.cjs --dry-run
+node tools/firebase-admin.cjs audit
+```
+
+Les APK antigues encara envien els camps de classe i no poden donar d’alta perfils amb les noves regles. Cal actualitzar-les. La nova app pot llegir perfils i membres antics mentre es completa la migració; les demos locals també ignoren el grup antic sense perdre dades.
+
+Migració aplicada a `bloodbag-project` el **19 de novembre de 2026**, amb `nsarinenav@edu.tecnocampus.cat`: tres parells perfil/membre migrats. La verificació posterior dona zero parells pendents, confirma que tots els camps aliens a l’agrupació dels sis documents es conserven i comprova que les regles desplegades coincideixen amb les locals i rebutgen lectures anònimes. La còpia prèvia es conserva només al directori temporal local de l’operador.
+
+Validació del canvi: 16 proves unitàries Kotlin, 18 proves de regles/integració Firestore, 3 proves del planificador de migració i 4 proves Android correctes (sense proves omeses). Lint sense errors; es mantenen 10 avisos sobre versions, orientació i suggeriments KTX. L’APK `output/Bloodbag-Project-v0.4-cursos-debug.apk` s’ha compilat després de les proves amb `-PfirebaseEmulators=false`, per connectar al projecte real, no als emuladors.
 
 El grup sanguini de la demo no es carrega al núvol. Firestore utilitza memòria cau en memòria per no deixar perfils en una memòria cau persistent després de tancar la sessió. Authentication conserva la sessió amb el mecanisme del seu SDK.
 

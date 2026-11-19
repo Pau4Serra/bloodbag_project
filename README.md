@@ -2,7 +2,7 @@
 
 App Android per a la lliga solidària del TecnoCampus. Kotlin, Jetpack Compose i Firebase. La **v0.4** afegeix una demostració completa amb estudiants i organització, panell d’administració real protegit per rol de servidor i QR personals. Conserva la identitat corporativa del TecnoCampus i els comptes amb dades compartides.
 
-**Presentació:** consulta el [guió de la demo](docs/DEMO.md). APK: `output/Bloodbag-Project-v0.4-debug.apk`.
+**Presentació:** consulta el [guió de la demo](docs/DEMO.md). APK actualitzada per graus i cursos: `output/Bloodbag-Project-v0.4-cursos-debug.apk`.
 
 ## Obrir a Android Studio
 
@@ -24,8 +24,8 @@ Prem **Entra amb el teu compte**. Dins de la demo: **Demo → Entra amb el teu c
 
 - Registre amb una contrasenya pròpia de Bloodbag i un correu `@edu.tecnocampus.cat` o `@tecnocampus.cat`.
 - Verificació del correu obligatòria abans d’accedir a Firestore. La contrasenya de Bloodbag és independent de la del correu universitari.
-- Perfil privat amb nom, correu, grau, curs i grup. La creació del perfil i de la pertinença a la lliga és atòmica, amb zero punts inicials.
-- Classificacions compartides per graus i classes. El càlcul ponderat necessita el cens oficial; fins que hi sigui, s’indica **Cens pendent** i es mostren els totals.
+- Perfil privat amb nom, correu, grau i curs, sense grups A/B. La creació del perfil i de la pertinença a la lliga és atòmica, amb zero punts inicials.
+- Classificacions compartides per graus i cursos: tot l’alumnat d’un mateix grau i curs suma al mateix equip. El càlcul ponderat per grau necessita el cens oficial; fins que hi sigui, s’indica **Cens pendent** i es mostren els totals. Per cursos es mostren els punts totals.
 - Campanyes publicades per l’organització, reserva d’una franja, cancel·lació i una única reserva activa per compte.
 - Codis personals d’un sol ús. Els punts els autoritza l’organització, no el mòbil. La validació actualitza codi, saldo, historial i assistència atòmicament.
 - Perfil i historial conservats al compte en tornar a iniciar sessió o canviar de dispositiu.
@@ -49,9 +49,9 @@ La simulació local no requereix compte ni connexió. No envia dades a Firebase 
 
 ## Firebase i administració
 
-Projecte: **`bloodbag-project`**. Operador indicat per l’equip: **`pserrac@edu.tecnocampus.cat`**. Authentication amb correu/contrasenya i Firestore Standard a Madrid (`europe-southwest1`).
+Projecte: **`bloodbag-project`**. Operador indicat per l’equip: **`nsarinenav@edu.tecnocampus.cat`**. Authentication amb correu/contrasenya i Firestore Standard a Madrid (`europe-southwest1`).
 
-La configuració d’Authentication és a `firebase.json`; les regles i els índexs són a `firebase/`. Per desplegar, preparar campanyes i emetre codis, consulta **[la guia de Firebase](docs/FIREBASE.md)**.
+La configuració d’Authentication és a `firebase.json`; les regles i els índexs són a `firebase/`. Per desplegar, preparar campanyes i emetre codis, consulta **[la guia de Firebase](docs/FIREBASE.md)**. L’**[esquema de la base de dades](docs/DATABASE_SCHEMA.md)** detalla les col·leccions, els camps, les relacions i les restriccions.
 
 El compte **2001pauserra@gmail.com** té el rol `admin` assignat al servidor. Després d’activar-lo i verificar el correu, l’app mostra el panell d’administració automàticament. La interfície no concedeix permisos a partir del correu. L’alta d’estudiants continua limitada als dominis institucionals.
 
