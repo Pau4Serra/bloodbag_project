@@ -1,5 +1,7 @@
 # Guió de presentació — Bloodbag Project v0.4
 
+> Document històric de la v0.4. La v1.0 ha eliminat tots els modes de demostració de l’app i obre exclusivament l’accés de Firebase. Aquest guió no és aplicable a l’APK actual; consulta el README.
+
 ## Abans de presentar
 
 Instal·la `output/Bloodbag-Project-v0.4-cursos-debug.apk` i obre **Explora la demostració**. Prem **Demo → Reinicia les dades de la demo**. Això prepara vuit estudiants ficticis, sis graus, cens de mostra, dues campanyes futures i un esborrany. Les dates es calculen de nou quan es reinicia, de manera que la presentació no depèn del novembre de 2026.

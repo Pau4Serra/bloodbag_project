@@ -1,12 +1,12 @@
 package cat.tecnocampus.bloodbag.data
 
 import android.annotation.SuppressLint
-import cat.tecnocampus.bloodbag.BuildConfig
-import cat.tecnocampus.bloodbag.domain.LeagueEngine
+import cat.tecnocampus.bloodbag.domain.AccountValidation
 import cat.tecnocampus.bloodbag.domain.Profile
+import cat.tecnocampus.bloodbag.domain.ProfileState
+import cat.tecnocampus.bloodbag.domain.ProfileStatus
+import cat.tecnocampus.bloodbag.domain.ExistingLeagueAccountException
 import cat.tecnocampus.bloodbag.domain.QrTokens
-import com.google.firebase.FirebaseApp
-import com.google.firebase.FirebaseOptions
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
@@ -15,6 +15,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreSettings
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.MemoryCacheSettings
+import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Source
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -52,7 +53,8 @@ data class LiveReservation(val campaignId: String, val slot: String, val status:
 data class LiveDonation(val campaignId: String, val points: Int, val createdAt: Timestamp?)
 data class FirebaseSnapshot(
     val loading: Boolean = true,
-    val profile: Profile? = null,
+    val ownerUid: String? = null,
+    val profileState: ProfileState = ProfileState(),
     val degrees: List<LiveDegree> = emptyList(),
     val members: List<LiveMember> = emptyList(),
     val campaigns: List<LiveCampaign> = emptyList(),
@@ -61,16 +63,12 @@ data class FirebaseSnapshot(
     val students: List<LiveStudent> = emptyList(),
     val reservations: List<ManagedReservation> = emptyList(),
     val error: String? = null
-)
+) {
+    val profile get() = profileState.profile
+}
 
 private object FirebaseConnections {
-    private val app = if (BuildConfig.DEBUG && BuildConfig.FIREBASE_EMULATORS) {
-        FirebaseApp.getApps(FirebaseApp.getInstance().applicationContext).firstOrNull { it.name == "bloodbag-emulator" }
-            ?: FirebaseApp.initializeApp(FirebaseApp.getInstance().applicationContext, FirebaseOptions.Builder()
-                .setProjectId("demo-bloodbag")
-                .setApplicationId(FirebaseApp.getInstance().options.applicationId)
-                .setApiKey("fake-api-key").build(), "bloodbag-emulator")
-    } else FirebaseApp.getInstance()
+    private val app = FirebaseEnvironment.app()
     val auth: FirebaseAuth = FirebaseAuth.getInstance(app)
     // Firebase's process-scoped singleton retains only FirebaseApp.applicationContext.
     @SuppressLint("StaticFieldLeak")
@@ -80,18 +78,16 @@ private object FirebaseConnections {
     }
     init {
         auth.setLanguageCode("ca")
-        if (BuildConfig.DEBUG && BuildConfig.FIREBASE_EMULATORS) {
-            auth.useEmulator("10.0.2.2", 9099)
-            db.useEmulator("10.0.2.2", 8080)
-        }
+        FirebaseEnvironment.configure(auth, db)
     }
 }
 
-/** The demo's LocalStore is never read or uploaded by this repository. */
+/** Account data comes exclusively from Authentication and Firestore. */
 class FirebaseRepository {
     val auth = FirebaseConnections.auth
     private val db = FirebaseConnections.db
     private val registrations = mutableListOf<ListenerRegistration>()
+    private var generation = 0L
     private val _snapshot = MutableStateFlow(FirebaseSnapshot())
     val snapshot = _snapshot.asStateFlow()
 
@@ -100,7 +96,7 @@ class FirebaseRepository {
         auth.signInWithEmailAndPassword(email.trim().lowercase(Locale.ROOT), password).await()
     }
     suspend fun signUp(email: String, password: String) {
-        require(LeagueEngine.validInstitutionalEmail(email)) { "Utilitza un correu del TecnoCampus." }
+        require(AccountValidation.validInstitutionalEmail(email)) { "Utilitza un correu del TecnoCampus." }
         require(password.length >= 10) { "La contrasenya ha de tenir com a mínim 10 caràcters." }
         val user = auth.createUserWithEmailAndPassword(email.trim().lowercase(Locale.ROOT), password).await().user
         user?.sendEmailVerification()?.await()
@@ -116,40 +112,44 @@ class FirebaseRepository {
         require(email.trim().contains('@')) { "Escriu primer el correu del teu compte." }
         auth.sendPasswordResetEmail(email.trim().lowercase(Locale.ROOT)).await()
     }
-    fun stopListening() { registrations.forEach { it.remove() }; registrations.clear() }
+    fun stopListening() { generation++; registrations.forEach { it.remove() }; registrations.clear() }
     fun signOut() { stopListening(); _snapshot.value = FirebaseSnapshot(); auth.signOut() }
 
-    suspend fun isAdministrator(): Boolean = auth.currentUser?.getIdToken(true)?.await()?.claims?.get("admin") == true
+    // The SDK persists the session and refreshes expired ID tokens; do not force a network refresh on every activity recreation.
+    suspend fun isAdministrator(forceRefresh: Boolean = false): Boolean = auth.currentUser?.getIdToken(forceRefresh)?.await()?.claims?.get("admin") == true
 
     fun listen(admin: Boolean = false) {
         stopListening()
-        _snapshot.value = FirebaseSnapshot()
         val user = auth.currentUser ?: return
-        if (!user.isEmailVerified || (!admin && !LeagueEngine.validInstitutionalEmail(user.email.orEmpty()))) return
+        if (!user.isEmailVerified || (!admin && !AccountValidation.validInstitutionalEmail(user.email.orEmpty()))) return
         val uid = user.uid
-        fun failed(error: Exception) {
-            if (auth.currentUser?.uid == uid) _snapshot.update { it.copy(loading = false, error = firebaseMessage(error)) }
+        val version = generation
+        fun active() = auth.currentUser?.uid == uid && generation == version
+        _snapshot.update { if (it.ownerUid == uid) it.copy(loading = true, error = null, profileState = it.profileState.recheck()) else FirebaseSnapshot(ownerUid = uid) }
+        fun failed(error: Exception, profileRead: Boolean = false) {
+            if (active()) _snapshot.update { it.copy(loading = false, error = firebaseMessage(error), profileState = if (profileRead) it.profileState.failed() else it.profileState) }
         }
         if (admin) {
             registrations += db.collection("profiles").addSnapshotListener { docs, error ->
                 if (error != null) failed(error)
-                else if (auth.currentUser?.uid == uid) _snapshot.update { it.copy(loading = false, students = docs?.documents.orEmpty().mapNotNull { d -> readProfile(d)?.let { p -> LiveStudent(d.id,p) } }) }
+                else if (active()) _snapshot.update { it.copy(loading = false, students = docs?.documents.orEmpty().mapNotNull { d -> readProfile(d)?.let { p -> LiveStudent(d.id,p) } }) }
             }
             registrations += db.collection("reservations").addSnapshotListener { docs, error ->
                 if (error != null) failed(error)
-                else if (auth.currentUser?.uid == uid) _snapshot.update { it.copy(reservations = docs?.documents.orEmpty().map { d -> ManagedReservation(d.id,d.getString("campaignId").orEmpty(),d.getString("slot").orEmpty(),d.getString("status").orEmpty()) }) }
+                else if (active()) _snapshot.update { it.copy(reservations = docs?.documents.orEmpty().map { d -> ManagedReservation(d.id,d.getString("campaignId").orEmpty(),d.getString("slot").orEmpty(),d.getString("status").orEmpty()) }) }
             }
-        } else registrations += db.collection("profiles").document(uid).addSnapshotListener { doc, error ->
-            if (error != null) failed(error)
-            else if (auth.currentUser?.uid == uid) _snapshot.update { it.copy(loading = false, profile = doc?.takeIf { d -> d.exists() }?.let(::readProfile)) }
+        } else registrations += db.collection("profiles").document(uid).addSnapshotListener(MetadataChanges.INCLUDE) { doc, error ->
+            if (error != null) failed(error, profileRead = true)
+            else if (active() && doc != null) _snapshot.update { it.copy(loading = false,
+                profileState = it.profileState.receive(doc.exists(), doc.metadata.isFromCache, doc.metadata.hasPendingWrites(), doc.data.orEmpty())) }
         }
         registrations += db.collection("degrees").addSnapshotListener { docs, error ->
             if (error != null) failed(error)
-            else if (auth.currentUser?.uid == uid) _snapshot.update { it.copy(degrees = docs?.documents.orEmpty().map { d -> LiveDegree(d.id, d.getString("name").orEmpty(), d.getLong("enrolled")?.toInt() ?: 0) }) }
+            else if (active()) _snapshot.update { it.copy(degrees = docs?.documents.orEmpty().map { d -> LiveDegree(d.id, d.getString("name").orEmpty(), d.getLong("enrolled")?.toInt() ?: 0) }) }
         }
         registrations += db.collection("members").addSnapshotListener { docs, error ->
             if (error != null) failed(error)
-            else if (auth.currentUser?.uid == uid) _snapshot.update { it.copy(members = docs?.documents.orEmpty().map { d ->
+            else if (active()) _snapshot.update { it.copy(members = docs?.documents.orEmpty().map { d ->
                 // Read old memberships during migration without splitting a year into A/B teams.
                 val year = d.getLong("year")?.toInt() ?: d.getString("classKey")?.substringBeforeLast('-')?.substringAfterLast('-')?.toIntOrNull() ?: 0
                 LiveMember(d.id, d.getString("degreeId").orEmpty(), year, d.getLong("points")?.toInt() ?: 0, d.getLong("donationCount")?.toInt() ?: 0)
@@ -158,7 +158,7 @@ class FirebaseRepository {
         val campaignQuery = if (admin) db.collection("campaigns") else db.collection("campaigns").whereEqualTo("published", true)
         registrations += campaignQuery.addSnapshotListener { docs, error ->
             if (error != null) failed(error)
-            else if (auth.currentUser?.uid == uid) _snapshot.update { it.copy(campaigns = docs?.documents.orEmpty().mapNotNull { d ->
+            else if (active()) _snapshot.update { it.copy(campaigns = docs?.documents.orEmpty().mapNotNull { d ->
                 val start = d.getTimestamp("startAt") ?: return@mapNotNull null
                 val end = d.getTimestamp("endAt") ?: return@mapNotNull null
                 LiveCampaign(d.id, d.getString("title").orEmpty(), d.getString("location").orEmpty(), start, end, (d.get("slots") as? List<*>)?.filterIsInstance<String>().orEmpty(),d.getBoolean("published") == true)
@@ -166,13 +166,13 @@ class FirebaseRepository {
         }
         if (!admin) registrations += db.collection("reservations").document(uid).addSnapshotListener { doc, error ->
             if (error != null) failed(error)
-            else if (auth.currentUser?.uid == uid) _snapshot.update { it.copy(reservation = doc?.takeIf { d -> d.exists() && d.getString("status") == "reserved" }?.let { d ->
+            else if (active()) _snapshot.update { it.copy(reservation = doc?.takeIf { d -> d.exists() && d.getString("status") == "reserved" }?.let { d ->
                 LiveReservation(d.getString("campaignId").orEmpty(), d.getString("slot").orEmpty(), "reserved")
             }) }
         }
         if (!admin) registrations += db.collection("profiles").document(uid).collection("donations").addSnapshotListener { docs, error ->
             if (error != null) failed(error)
-            else if (auth.currentUser?.uid == uid) _snapshot.update { it.copy(donations = docs?.documents.orEmpty().map { d ->
+            else if (active()) _snapshot.update { it.copy(donations = docs?.documents.orEmpty().map { d ->
                 LiveDonation(d.id, d.getLong("points")?.toInt() ?: 0, d.getTimestamp("createdAt"))
             }.sortedByDescending { d -> d.createdAt }) }
         }
@@ -181,6 +181,7 @@ class FirebaseRepository {
     suspend fun createProfile(name: String, degreeId: String, year: Int) {
         val user = requireNotNull(auth.currentUser)
         require(user.isEmailVerified) { "Verifica el correu abans de crear el perfil." }
+        require(_snapshot.value.ownerUid == user.uid && _snapshot.value.profileState.status == ProfileStatus.MISSING) { "Cal confirmar al servidor que aquest compte encara no té perfil." }
         require(name.trim().isNotEmpty() && name.trim().length <= 60)
         require(degreeId.isNotBlank() && year in 1..4)
         val profile = Profile(name.trim(), user.email.orEmpty(), degreeId, year)
@@ -188,10 +189,23 @@ class FirebaseRepository {
             "yearKey" to profile.yearKey, "createdAt" to FieldValue.serverTimestamp())
         val publicData = mapOf("degreeId" to degreeId, "year" to year, "yearKey" to profile.yearKey, "points" to 0, "donationCount" to 0,
             "lastClaimId" to "", "updatedAt" to FieldValue.serverTimestamp())
-        db.runBatch { batch ->
-            batch.set(db.collection("profiles").document(user.uid), privateData)
-            batch.set(db.collection("members").document(user.uid), publicData)
-        }.await()
+        val profileRef = db.collection("profiles").document(user.uid)
+        val memberRef = db.collection("members").document(user.uid)
+        try {
+            db.runTransaction { tx ->
+                val existingProfile = tx.get(profileRef)
+                val existingMember = tx.get(memberRef)
+                if (existingProfile.exists() || existingMember.exists()) throw ExistingLeagueAccountException()
+                tx.set(profileRef, privateData)
+                tx.set(memberRef, publicData)
+            }.await()
+        } catch (error: Exception) {
+            if (generateSequence<Throwable>(error) { it.cause }.any { it is ExistingLeagueAccountException } && auth.currentUser?.uid == user.uid) {
+                _snapshot.update { it.copy(profileState = ProfileState(ProfileStatus.INVALID, hasExistingProfile = true)) }
+            }
+            throw error
+        }
+        if (auth.currentUser?.uid == user.uid) _snapshot.update { it.copy(profileState = ProfileState(ProfileStatus.READY, profile, hasExistingProfile = true)) }
     }
     suspend fun reserve(campaignId: String, slot: String) {
         val uid = requireNotNull(auth.currentUser).uid
@@ -277,14 +291,12 @@ class FirebaseRepository {
         }.await()
         return IssuedQr(raw,uid,result,campaignId)
     }
-    private fun readProfile(doc: DocumentSnapshot): Profile? = runCatching {
-        Profile(doc.getString("name").orEmpty(), doc.getString("email").orEmpty(), doc.getString("degreeId").orEmpty(),
-            doc.getLong("year")!!.toInt())
-            .takeIf { it.degreeId.isNotBlank() && it.year in 1..4 }
-    }.getOrNull()
+    private fun readProfile(doc: DocumentSnapshot): Profile? = Profile.fromFields(doc.data.orEmpty())
 }
 
 fun firebaseMessage(error: Throwable): String {
+    // Firestore wraps exceptions thrown by transaction callbacks; retain our safe, actionable explanation.
+    generateSequence(error) { it.cause }.filterIsInstance<ExistingLeagueAccountException>().firstOrNull()?.let { return it.message.orEmpty() }
     if (error is IllegalArgumentException || error is IllegalStateException) return error.message ?: "Revisa les dades introduïdes."
     return when ((error as? com.google.firebase.FirebaseException)?.let { (it as? com.google.firebase.auth.FirebaseAuthException)?.errorCode }) {
         "ERROR_INVALID_CREDENTIAL", "ERROR_WRONG_PASSWORD", "ERROR_USER_NOT_FOUND" -> "No s’ha pogut iniciar sessió. Revisa el correu i la contrasenya."

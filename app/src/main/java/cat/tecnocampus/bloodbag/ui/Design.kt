@@ -70,6 +70,11 @@ val Mint = Color(0xFFEDF5EF)
 
 enum class Symbol { Home, Trophy, Drop, User, Arrow, Calendar, Pin, Check, Heart, Share, Code, Info, Chevron, Medal, Close, Bell }
 
+@Composable fun BloodBankLogo(modifier: Modifier = Modifier) {
+    Image(painterResource(R.drawable.banc_de_sang), "Banc de Sang i Teixits",
+        modifier = modifier, contentScale = ContentScale.Fit)
+}
+
 @Composable fun Mark(symbol: Symbol, color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier.size(24.dp)) {
         scale(size.width / 24f, size.height / 24f, pivot = Offset.Zero) {

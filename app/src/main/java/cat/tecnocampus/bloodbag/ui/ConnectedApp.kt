@@ -20,20 +20,34 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import cat.tecnocampus.bloodbag.BuildConfig
 import cat.tecnocampus.bloodbag.data.*
-import cat.tecnocampus.bloodbag.domain.LeagueEngine
+import cat.tecnocampus.bloodbag.domain.AccountValidation
+import cat.tecnocampus.bloodbag.domain.ProfileStatus
+import cat.tecnocampus.bloodbag.domain.ProfileState
 import cat.tecnocampus.bloodbag.domain.QrTokens
 import cat.tecnocampus.bloodbag.domain.yearLabel
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-@Composable fun ConnectedApp(repository: FirebaseRepository, onDemo: () -> Unit) {
+@Composable fun ConnectedApp(repository: FirebaseRepository) {
     var user by remember { mutableStateOf(repository.auth.currentUser) }
+    var authReady by remember { mutableStateOf(false) }
+    DisposableEffect(repository) {
+        val listener = FirebaseAuth.AuthStateListener { user = it.currentUser; authReady = true }
+        repository.auth.addAuthStateListener(listener)
+        onDispose { repository.auth.removeAuthStateListener(listener); repository.stopListening() }
+    }
+    // Navigation, dialogs, role and transient account data must never leak into another session.
+    if (!authReady) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = CampusAccent) }
+    else key(user?.uid) { ConnectedSession(repository, user) }
+}
+
+@Composable private fun ConnectedSession(repository: FirebaseRepository, user: FirebaseUser?) {
     var verified by remember { mutableStateOf(user?.isEmailVerified == true) }
     val data by repository.snapshot.collectAsState()
     var busy by remember { mutableStateOf(false) }
@@ -60,19 +74,11 @@ import java.util.Locale
             finally { busy = false }
         }
     }
-    DisposableEffect(repository) {
-        val listener = FirebaseAuth.AuthStateListener {
-            user = it.currentUser
-            verified = it.currentUser?.isEmailVerified == true
-        }
-        repository.auth.addAuthStateListener(listener)
-        onDispose { repository.auth.removeAuthStateListener(listener); repository.stopListening() }
-    }
     LaunchedEffect(user?.uid, verified, roleRetry) {
         roleReady = false; admin = false; roleError = null
         repository.stopListening()
         if (verified) {
-            try { admin = repository.isAdministrator(); repository.listen(admin) }
+            try { admin = repository.isAdministrator(forceRefresh = roleRetry > 0); repository.listen(admin) }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) { roleError = firebaseMessage(e) }
         }
@@ -86,11 +92,12 @@ import java.util.Locale
         Column(Modifier.background(Color.White).windowInsetsPadding(WindowInsets.statusBars)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) { Brand(compact = true) }
-                if (current == null) TextButton(onDemo, enabled = !busy) { Text("Demo", fontSize = 12.sp) }
+                Spacer(Modifier.width(16.dp))
+                BloodBankLogo(Modifier.width(116.dp).height(34.dp))
             }
             Row(Modifier.fillMaxWidth().background(CampusTint).padding(horizontal = 22.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Mark(Symbol.Check, CampusAccent, Modifier.size(13.dp)); Spacer(Modifier.width(8.dp))
-                Text(if (BuildConfig.FIREBASE_EMULATORS) "ENTORN LOCAL DE PROVES" else "LA LLIGA SOLIDÀRIA DEL TECNOCAMPUS", color = CampusAccent, fontSize = 9.sp, fontWeight = FontWeight.Medium, letterSpacing = .6.sp)
+                Text("LA LLIGA SOLIDÀRIA DEL TECNOCAMPUS", color = CampusAccent, fontSize = 9.sp, fontWeight = FontWeight.Medium, letterSpacing = .6.sp)
             }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = CampusAccent)
         }
@@ -128,22 +135,22 @@ import java.util.Locale
                 roleError != null -> CloudPage {
                     CloudHeading("Comprovem el teu accés.",roleError.orEmpty())
                     ActionButton("Torna a comprovar els permisos",{ roleRetry++ })
-                    OutlinedButton(onDemo,Modifier.fillMaxWidth()) { Text("Obre la demostració local") }
                     TextButton({ repository.signOut() }) { Text("Tanca la sessió") }
                 }
-                !admin && !LeagueEngine.validInstitutionalEmail(current.email.orEmpty()) -> CloudPage {
+                !admin && !AccountValidation.validInstitutionalEmail(current.email.orEmpty()) -> CloudPage {
                     CloudHeading("Aquest compte no té accés.","L’alumnat accedeix amb correu institucional. Els altres comptes necessiten un rol d’administració assignat al servidor.")
                     ActionButton("Tanca la sessió",{ repository.signOut() })
                 }
-                data.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = CampusAccent) }
-                admin -> AdminPanel(data,false,repository::saveCampaign,repository::setCensus,repository::issueQr,{ repository.signOut(); page = 0 })
-                data.profile == null && data.error == null -> CloudCreateProfile(data.degrees, busy, { name, degree, year -> perform { repository.createProfile(name,degree,year) } }, { repository.signOut() })
-                data.profile == null -> CloudPage { CloudHeading("Encara no podem obrir el teu perfil.", "Torna-ho a provar quan la connexió estigui disponible."); TextButton({ repository.signOut() }) { Text("Tanca la sessió") } }
+                admin && data.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = CampusAccent) }
+                admin -> AdminPanel(data,repository::saveCampaign,repository::setCensus,repository::issueQr,{ repository.signOut(); page = 0 })
+                data.profileState.status != ProfileStatus.READY -> ProfileGate(data.profileState, { repository.listen(false) }, { repository.signOut() }) {
+                    CloudCreateProfile(data.degrees, busy, { name, degree, year -> perform { repository.createProfile(name,degree,year) } }, { repository.signOut() })
+                }
                 else -> when (page) {
                     0 -> CloudHome(data, current.uid, { page = 2 }, { code = ""; codeDialog = true })
                     1 -> CloudLeague(data, current.uid)
                     2 -> CloudDonate(data, { selectedCampaign = it; selectedSlot = null }, { cancelDialog = true }, { code = ""; codeDialog = true })
-                    3 -> CloudProfile(data, current.uid, { repository.signOut(); message = null; page = 0 }, onDemo,onQr = { personalQr = true })
+                    3 -> CloudProfile(data, current.uid, { repository.signOut(); message = null; page = 0 }, onQr = { personalQr = true })
                 }
             }
         }
@@ -179,6 +186,22 @@ import java.util.Locale
         dismissButton = { TextButton({ cancelDialog = false }, enabled = !busy) { Text("Conserva-la") } })
 }
 
+@Composable internal fun ProfileGate(state: ProfileState, onRetry: () -> Unit, onSignOut: () -> Unit, onCreate: @Composable () -> Unit) {
+    when (state.status) {
+        ProfileStatus.MISSING -> onCreate()
+        ProfileStatus.LOADING -> Box(Modifier.fillMaxSize().testTag("profile-loading"), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = CampusAccent) }
+        ProfileStatus.READY -> Unit
+        else -> CloudPage {
+            val invalid = state.status == ProfileStatus.INVALID
+            CloudHeading(if (invalid) "El teu perfil necessita revisió." else "Comprovem el teu perfil.",
+                if (invalid) "Hem trobat dades incompletes o inconsistents al compte. No tornis a donar-te d’alta: contacta amb l’organització per recuperar el perfil sense perdre els punts."
+                else "Necessitem connexió per consultar les dades del teu compte. Això no significa que hagis de tornar a introduir el nom i el curs.")
+            ActionButton("Torna a carregar el perfil", onRetry)
+            TextButton(onSignOut) { Text("Tanca la sessió") }
+        }
+    }
+}
+
 @Composable internal fun CloudPage(content: @Composable ColumnScope.() -> Unit) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 600.dp).fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(22.dp), verticalArrangement = Arrangement.spacedBy(18.dp), content = content)
@@ -194,10 +217,10 @@ import java.util.Locale
 @Composable private fun CloudLogin(busy: Boolean, onSignIn: (String,String) -> Unit, onSignUp: (String,String) -> Unit, onReset: (String) -> Unit) {
     var register by rememberSaveable { mutableStateOf(false) }
     var email by rememberSaveable { mutableStateOf("") }
-    // Passwords deliberately do not use rememberSaveable or LocalStore.
+    // Passwords deliberately do not use saved instance state or preferences.
     var password by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf("") }
-    val validEmail = LeagueEngine.validInstitutionalEmail(email)
+    val validEmail = AccountValidation.validInstitutionalEmail(email)
     val validLogin = android.util.Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches()
     CloudPage {
         Pill("LA TEVA COMUNITAT. EL TEU EQUIP.", CampusTint, CampusAccent)
@@ -246,8 +269,9 @@ import java.util.Locale
 }
 @Composable internal fun CloudHome(data: FirebaseSnapshot, uid: String, onDonate: () -> Unit, onCode: () -> Unit) {
     val mine = data.members.firstOrNull { it.uid == uid }
+    val profile = requireNotNull(data.profile)
     CloudPage {
-        CloudHeading("Hola, ${data.profile!!.name.substringBefore(' ')}!", "${data.profile.yearLabel} · ${data.degrees.firstOrNull { it.id == data.profile.degreeId }?.name.orEmpty()}")
+        CloudHeading("Hola, ${profile.name.substringBefore(' ')}!", "${profile.yearLabel} · ${data.degrees.firstOrNull { it.id == profile.degreeId }?.name.orEmpty()}")
         Panel(color = CampusBlack) {
             Text("EL CAMPUS QUE DONA VIDA", color = CampusGold, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
             HeroMessage("El teu gest\nfa equip.")
@@ -312,7 +336,7 @@ import java.util.Locale
             Text("Franja: ${reservation.slot} h", color = Green)
             TextButton(onCancel) { Text("Cancel·la la reserva", color = Green) }
         } }
-        if (data.campaigns.isEmpty()) EmptyCard("Encara no hi ha campanyes publicades.", "Les dates de demostració no apareixen en aquest espai. Aquí veuràs les campanyes del teu compte real.")
+        if (data.campaigns.isEmpty()) EmptyCard("Encara no hi ha campanyes publicades.", "Quan l’organització publiqui una campanya, hi trobaràs les dates i les franges disponibles.")
         data.campaigns.forEach { LiveCampaignCard(it, { onBook(it) }, data.reservation == null) }
         ActionButton("Valida una donació",onCode,icon = Symbol.Code)
     }
@@ -325,12 +349,12 @@ import java.util.Locale
         ActionButton(if (enabled) "Tria una franja" else "Ja tens una reserva activa",onClick, enabled = enabled)
     }
 }
-@Composable internal fun CloudProfile(data: FirebaseSnapshot, uid: String, onSignOut: () -> Unit, onDemo: () -> Unit, demo: Boolean = false, onQr: () -> Unit = {}) {
+@Composable internal fun CloudProfile(data: FirebaseSnapshot, uid: String, onSignOut: () -> Unit, onQr: () -> Unit = {}) {
     val profile = data.profile!!
     val member = data.members.firstOrNull { it.uid == uid }
     CloudPage {
         CloudHeading(profile.name,"${profile.yearLabel} · ${data.degrees.firstOrNull { it.id == profile.degreeId }?.name.orEmpty()}")
-        Pill(if (demo) "PERFIL FICTICI · DEMOSTRACIÓ" else "CORREU VERIFICAT",Mint,Green)
+        Pill("CORREU VERIFICAT",Mint,Green)
         Text(profile.email,fontSize = 13.sp,color = Muted)
         ActionButton("Mostra el meu QR d’estudiant",onQr,icon = Symbol.Code)
         Panel {
@@ -354,7 +378,6 @@ import java.util.Locale
             Text("El teu nom, correu i historial només són accessibles des del teu compte i per l’organització. No publiquem dades de salut a la lliga.",fontSize = 12.sp,color = Green,lineHeight = 18.sp)
         }
         OutlinedButton(onSignOut,Modifier.fillMaxWidth(),shape = RoundedCornerShape(13.dp)) { Text("Tanca la sessió") }
-        TextButton(onDemo,Modifier.fillMaxWidth()) { Text("Obre la demostració local",color = Muted,fontSize = 12.sp) }
     }
 }
 @Composable private fun EmptyCard(title: String, description: String) {

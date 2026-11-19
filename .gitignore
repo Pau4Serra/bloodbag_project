@@ -9,6 +9,7 @@ tmp/
 output/*.zip
 google-services.json
 app/google-services.json
+!app/src/integration/google-services.json
 firebase-debug*.log
 firestore-debug.log
 ui-debug.log

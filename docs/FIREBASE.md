@@ -1,4 +1,16 @@
-# Firebase — Bloodbag Project v0.4
+# Firebase — Bloodbag Project v1.0
+
+## Sessió i recuperació del perfil (v1.0)
+
+Authentication desa i renova la sessió amb el seu SDK; no es creen documents de tokens a Firestore ni es desen contrasenyes en preferències de l’app. El rol es llegeix del token vàlid disponible, sense forçar una renovació de xarxa en cada recreació d’Activity. La verificació del correu i el reintent explícit de permisos sí que poden forçar una renovació.
+
+La UI espera el primer estat d’Authentication i separa la càrrega del perfil de la disponibilitat d’altres col·leccions. El listener privat inclou canvis de metadades: una memòria cau buida o una escriptura pendent mai no autoritzen l’alta. Un document malformat mostra un avís de revisió. En recarregar es conserva un perfil vàlid del mateix UID; les respostes de listeners antics es descarten amb una generació de subscripció. La UI es reinicia per UID per no reutilitzar estat d’un altre compte.
+
+La creació de perfil és una transacció amb lectura prèvia de `profiles/{uid}` i `members/{uid}`; si qualsevol dels dos existeix, es rebutja sense canviar dades. Aquesta correcció no requereix migració ni desplegar noves regles. La v1.0 no inclou dades locals alternatives ni modes de demostració.
+
+Les proves Android s’executen amb `connectedIntegrationAndroidTest`, en el paquet separat `cat.tecnocampus.bloodbag.integration`. La configuració i els endpoints d’emulador resideixen només a `app/src/integration/`; no s’empaqueten a les APK normals. El paràmetre antic `-PfirebaseEmulators=true` no canvia la connexió de `assembleDebug` o `assembleRelease`. Consulta el README per executar-les amb un dispositiu seleccionat explícitament.
+
+Validació de la v1.0 (19/11/2026): 15 proves unitàries, 6 proves Android sense omissions, 18 proves de regles Firestore i 3 proves de migració correctes. Les proves Android cobreixen memòria cau buida sense xarxa, renovació explícita de token, recreació d’Activity, retorn del segon pla, reparació d’un perfil malformat i rebuig d’una alta quan ja existeix un saldo. `assembleDebug`, `assembleRelease`, `lintDebug` i `lintRelease` correctes; Lint dona 0 errors i 8 avisos. Auditoria de les dues APK sense modes alternatius ni configuració d’emuladors; control negatiu correcte amb rebuig de la variant `integration`. Signatura compatible amb l’APK anterior per actualitzar sense esborrar dades. Consulta de només lectura al projecte real: tres perfils amb els camps necessaris, sense migracions ni canvis de dades.
 
 ## Configuració activa
 
@@ -62,13 +74,13 @@ node tools/firestore-year-migration.cjs --dry-run
 node tools/firebase-admin.cjs audit
 ```
 
-Les APK antigues encara envien els camps de classe i no poden donar d’alta perfils amb les noves regles. Cal actualitzar-les. La nova app pot llegir perfils i membres antics mentre es completa la migració; les demos locals també ignoren el grup antic sense perdre dades.
+Les APK antigues encara envien els camps de classe i no poden donar d’alta perfils amb les noves regles. Cal actualitzar-les. La nova app pot llegir perfils i membres antics mentre es completa la migració.
 
 Migració aplicada a `bloodbag-project` el **19 de novembre de 2026**, amb `nsarinenav@edu.tecnocampus.cat`: tres parells perfil/membre migrats. La verificació posterior dona zero parells pendents, confirma que tots els camps aliens a l’agrupació dels sis documents es conserven i comprova que les regles desplegades coincideixen amb les locals i rebutgen lectures anònimes. La còpia prèvia es conserva només al directori temporal local de l’operador.
 
-Validació del canvi: 16 proves unitàries Kotlin, 18 proves de regles/integració Firestore, 3 proves del planificador de migració i 4 proves Android correctes (sense proves omeses). Lint sense errors; es mantenen 10 avisos sobre versions, orientació i suggeriments KTX. L’APK `output/Bloodbag-Project-v0.4-cursos-debug.apk` s’ha compilat després de les proves amb `-PfirebaseEmulators=false`, per connectar al projecte real, no als emuladors.
+Validació històrica d’aquest canvi a la v0.4: 16 proves unitàries Kotlin, 18 proves de regles/integració Firestore, 3 proves del planificador de migració i 4 proves Android correctes (sense proves omeses). Lint sense errors; 10 avisos sobre versions, orientació i suggeriments KTX. L’APK `output/Bloodbag-Project-v0.4-cursos-debug.apk` es va compilar amb `-PfirebaseEmulators=false`. La v1.0 substitueix aquest mecanisme per la variant de proves separada descrita al principi de la guia.
 
-El grup sanguini de la demo no es carrega al núvol. Firestore utilitza memòria cau en memòria per no deixar perfils en una memòria cau persistent després de tancar la sessió. Authentication conserva la sessió amb el mecanisme del seu SDK.
+No es demana ni es carrega grup sanguini al núvol. Firestore utilitza memòria cau en memòria per no deixar perfils en una memòria cau persistent després de tancar la sessió. Authentication conserva la sessió amb el mecanisme del seu SDK.
 
 ## Graus i cens
 
@@ -116,7 +128,7 @@ El panell **Validació** identifica l’estudiant per QR o selector, tria una ca
 
 L’estudiant obre **Dona → Valida una donació → Escaneja el QR de donació**. La càmera es demana només quan s’obre l’escàner. La introducció manual continua disponible. El QR d’identificació no dona punts ni permet accedir a un perfil privat sense permisos.
 
-Formats: `bloodbag://student/v1/UID` i `bloodbag://donation/v1/TOKEN`. La simulació utilitza hosts diferents, `demo-student` i `demo-donation`, i rebutja els QR del projecte real. Els QR no contenen dades de salut ni privilegis d’administració.
+Formats: `bloodbag://student/v1/UID` i `bloodbag://donation/v1/TOKEN`. Els antics formats de simulació no s’accepten. Els QR no contenen dades de salut ni privilegis d’administració.
 
 L’eina CLI continua disponible:
 

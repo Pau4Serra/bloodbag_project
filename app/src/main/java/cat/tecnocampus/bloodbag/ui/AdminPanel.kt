@@ -20,9 +20,9 @@ import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.ZoneId
 
-@Composable fun AdminPanel(data: FirebaseSnapshot, demo: Boolean, onSave: suspend (CampaignDraft) -> Unit,
+@Composable fun AdminPanel(data: FirebaseSnapshot, onSave: suspend (CampaignDraft) -> Unit,
     onCensus: suspend (String,Int) -> Unit, onIssue: suspend (String,String) -> IssuedQr,
-    onSignOut: () -> Unit, onDemoReset: (() -> Unit)? = null, onDemoStudent: ((IssuedQr) -> Unit)? = null) {
+    onSignOut: () -> Unit) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
@@ -34,7 +34,6 @@ import java.time.ZoneId
     var issued by remember { mutableStateOf<IssuedQr?>(null) }
     var censusDegree by remember { mutableStateOf<LiveDegree?>(null) }
     var censusValue by remember { mutableStateOf("") }
-    var reset by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     fun perform(action: suspend () -> Unit) {
         if (busy) return
@@ -44,13 +43,13 @@ import java.time.ZoneId
         }
     }
     val scan = rememberQrScanner(onResult = { raw ->
-        runCatching { QrTokens.studentId(raw,demo) }.onSuccess { uid ->
+        runCatching { QrTokens.studentId(raw) }.onSuccess { uid ->
             if (data.students.any { it.uid == uid }) { selectedUid = uid; tab = 2; confirmed = false; message = "Estudiant identificat. Confirma la donació abans d’emetre el QR." }
             else message = "No s’ha trobat cap estudiant amb aquest QR."
         }.onFailure { message = it.message }
     }, onCancelled = { message = "Lectura cancel·lada. També pots seleccionar l’estudiant de la llista." })
     CloudPage {
-        Pill(if (demo) "ADMINISTRACIÓ · SIMULACIÓ LOCAL" else "ADMINISTRACIÓ · ACCÉS AUTORITZAT")
+        Pill("ADMINISTRACIÓ · ACCÉS AUTORITZAT")
         CloudHeading("Organitzem el nostre impacte.","Campanyes, reserves i validació de donacions del campus.")
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf("Resum","Campanyes","Validació").forEachIndexed { i,title -> FilterChip(tab == i,{ tab = i; message = null },label = { Text(title,fontSize = 11.sp) }) }
@@ -75,7 +74,6 @@ import java.time.ZoneId
                     if (r.status == "reserved") TextButton({ selectedUid = r.uid; selectedCampaign = r.campaignId; confirmed = false; tab = 2 }) { Text("Prepara la validació") }
                 } }
                 SectionTitle("Cens per a la lliga")
-                if (demo) Text("Cens fictici per a la presentació.",color = Muted,fontSize = 12.sp)
                 data.degrees.forEach { d -> Panel {
                     Text(d.name,fontSize = 14.sp,fontWeight = FontWeight.Medium)
                     Text("${d.enrolled} estudiants",color = Muted,fontSize = 12.sp)
@@ -116,14 +114,12 @@ import java.time.ZoneId
                 Text("L’estudiant escaneja aquest QR des del seu compte. El codi és personal, caduca i només compta una vegada per campanya.",fontSize = 12.sp,color = Muted)
             }
         }
-        OutlinedButton(onSignOut,Modifier.fillMaxWidth(),enabled = !busy) { Text(if (demo) "Torna al mode estudiant" else "Tanca la sessió d’administració") }
-        if (onDemoReset != null) TextButton({ reset = true },Modifier.fillMaxWidth()) { Text("Reinicia tota la demostració",color = Muted) }
+        OutlinedButton(onSignOut,Modifier.fillMaxWidth(),enabled = !busy) { Text("Tanca la sessió d’administració") }
     }
     if (editing) CampaignEditor(campaign,busy,message,{ editing = false }) { draft -> perform { onSave(draft); editing = false; message = "Campanya desada." } }
-    issued?.let { qr -> QrDialog("Donació autoritzada · ${qr.points} punts",QrTokens.donation(qr.raw,demo),
+    issued?.let { qr -> QrDialog("Donació autoritzada · ${qr.points} punts",QrTokens.donation(qr.raw),
         "QR personal per a ${data.students.firstOrNull { it.uid == qr.uid }?.profile?.name.orEmpty()}. Els punts s’actualitzen quan l’estudiant el valida.",{ issued = null }) {
         SelectionContainer { Text(qr.raw,Modifier.testTag("issued-qr-code"),fontSize = 11.sp) }
-        if (onDemoStudent != null) ActionButton("Simula la lectura com a estudiant",{ issued = null; onDemoStudent(qr) },icon = Symbol.Code)
     } }
     censusDegree?.let { d -> AlertDialog(onDismissRequest = { if (!busy) censusDegree = null },title = { Text("Cens del grau") },text = {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -132,9 +128,6 @@ import java.time.ZoneId
             message?.let { Text(it,color = CampusAccent) }
         }
     },confirmButton = { TextButton({ perform { onCensus(d.id,censusValue.toIntOrNull() ?: error("Cens incorrecte.")); censusDegree = null } },enabled = !busy) { Text("Desa") } },dismissButton = { TextButton({ censusDegree = null }) { Text("Torna") } }) }
-    if (reset) AlertDialog(onDismissRequest = { reset = false },title = { Text("Reinicia la demo?") },text = { Text("Es restauraran els estudiants, les campanyes, els punts i les reserves fictícies. Els comptes reals no canvien.") },confirmButton = {
-        TextButton({ reset = false; onDemoReset?.invoke() }) { Text("Reinicia la demo") }
-    },dismissButton = { TextButton({ reset = false }) { Text("Torna") } })
 }
 
 @Composable private fun CampaignEditor(existing: LiveCampaign?, busy: Boolean, error: String?, onDismiss: () -> Unit, onSave: (CampaignDraft) -> Unit) {

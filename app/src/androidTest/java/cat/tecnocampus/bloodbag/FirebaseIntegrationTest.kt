@@ -4,8 +4,8 @@ import android.graphics.Bitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.espresso.Espresso.closeSoftKeyboard
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
@@ -49,12 +49,16 @@ class FirebaseIntegrationTest {
     private fun number(value: Int) = JSONObject().put("integerValue",value.toString())
     private fun timestamp(value: Instant) = JSONObject().put("timestampValue",value.toString())
     private fun waitForText(text: String, substring: Boolean = false) {
-        compose.waitUntil(20000) { compose.onAllNodesWithText(text, substring = substring).fetchSemanticsNodes().isNotEmpty() }
+        try { compose.waitUntil(20000) { compose.onAllNodesWithText(text, substring = substring).fetchSemanticsNodes().isNotEmpty() } }
+        catch (error: ComposeTimeoutException) { throw AssertionError("Missing '$text' in emulator UI:\n${compose.onRoot().printToString()}", error) }
     }
     private fun click(text: String, scroll: Boolean = false) {
+        compose.waitForIdle()
         val node=compose.onNodeWithText(text)
         if (scroll) node.performScrollTo()
-        node.performClick()
+        node.assertIsEnabled()
+        // Use the same accessibility click action without racing Android's IME/inset animations.
+        node.performSemanticsAction(SemanticsActions.OnClick) { it() }
     }
     private fun screenshot(name: String) {
         val file=File(InstrumentationRegistry.getInstrumentation().targetContext.filesDir,name)
@@ -64,7 +68,7 @@ class FirebaseIntegrationTest {
         file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG,100,it) }
     }
     @Test fun verifiedAccountCreatesProfileReservesRedeemsAndSurvivesRecreation() {
-        assumeTrue("Run with -PfirebaseEmulators=true; never test against production.", BuildConfig.DEBUG && BuildConfig.FIREBASE_EMULATORS)
+        assumeTrue("Run the isolated integration variant; never test against production.", BuildConfig.BUILD_TYPE == "integration")
         FirebaseAuth.getInstance(FirebaseApp.getInstance("bloodbag-emulator")).signOut()
         local(9099,"emulator/v1/projects/demo-bloodbag/accounts",JSONObject(),"DELETE")
         local(8080,"emulator/v1/projects/demo-bloodbag/databases/(default)/documents",JSONObject(),"DELETE")
@@ -87,9 +91,12 @@ class FirebaseIntegrationTest {
         if (compose.onAllNodesWithText("Entra amb el teu compte").fetchSemanticsNodes().isNotEmpty()) click("Entra amb el teu compte",scroll=true)
         else if (compose.onAllNodesWithText("Connecta’t").fetchSemanticsNodes().isNotEmpty()) click("Connecta’t")
         waitForText("Torna al teu equip.")
+        compose.onNodeWithContentDescription("Banc de Sang i Teixits").assertIsDisplayed()
+        compose.onAllNodesWithText("Demo", substring = true).assertCountEquals(0)
         screenshot("firebase-login.png")
-        compose.onNodeWithTag("cloud-email").performTextInput(email)
-        compose.onNodeWithTag("cloud-password").performTextInput(password)
+        compose.onNodeWithTag("cloud-email").performTextReplacement(email)
+        compose.onNodeWithTag("cloud-email").assertTextContains(email)
+        compose.onNodeWithTag("cloud-password").performTextReplacement(password)
         click("Entra",scroll=true)
         waitForText("Verifica el teu correu.")
         local(9099,"identitytoolkit.googleapis.com/v1/accounts:update?key=fake-api-key",JSONObject().put("localId",uid).put("emailVerified",true).put("targetProjectId","demo-bloodbag"))
@@ -150,8 +157,8 @@ class FirebaseIntegrationTest {
         screenshot("firebase-admin.png")
         click("Campanyes"); click("Crea una campanya",true)
         compose.onNodeWithTag("admin-campaign-title").performTextInput("Campanya creada des de l’app")
-        closeSoftKeyboard()
-        compose.onNode(isToggleable()).performScrollTo().performClick().assertIsOn()
+        compose.onNode(isToggleable()).performScrollTo().performSemanticsAction(SemanticsActions.OnClick) { it() }
+        compose.onNode(isToggleable()).assertIsOn()
         click("Desa la campanya")
         waitForText("Campanya desada.")
         waitForText("Campanya creada des de l’app")

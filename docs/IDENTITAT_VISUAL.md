@@ -1,4 +1,4 @@
-# Identitat visual — v0.3
+# Identitat visual — v1.0
 
 La interfície s'ha revisat a partir de `guia_estil.pdf`, aportat per l'equip (manual d'identitat corporativa, gener de 2021), i de la [pàgina oficial d'imatge corporativa del TecnoCampus](https://www.tecnocampus.cat/universitat/imatge-corporativa-tecnocampus).
 
@@ -8,6 +8,7 @@ Recursos oficials universitaris en PNG, conservats sense retallar, recolorir ni 
 
 - [Versió vertical TecnoCampus–UPF](https://www.tecnocampus.cat/sites/default/files/Imatge%20corporativa/01-logo-cat-cmyk-tcm-V.png): `app/src/main/res/drawable-nodpi/tecnocampus_upf.png`.
 - [Versió horitzontal TecnoCampus–UPF](https://www.tecnocampus.cat/sites/default/files/Imatge%20corporativa/01-logo-cat-cmyk-tcm-H.png): `app/src/main/res/drawable-nodpi/tecnocampus_upf_horizontal.png`.
+- Logo del Banc de Sang i Teixits aportat per l’equip com a `Logo_BST_2.png`: incorporat sense alterar els píxels a `app/src/main/res/drawable-nodpi/banc_de_sang.png`. El canvi de nom compleix les restriccions dels recursos Android. Es mostra a la dreta del header, en un espai de 116 × 34 dp amb `ContentScale.Fit`, sense retall ni recoloració, i amb descripció accessible «Banc de Sang i Teixits».
 
 La versió horitzontal s'utilitza a les capçaleres estretes del mòbil. El component `CampusLogo` reserva un marge de protecció. El nom de Bloodbag apareix separat del logotip institucional; no es crea una nova composició ni es modifica la marca. Es manté la identificació del projecte com a treball acadèmic.
 
@@ -35,7 +36,7 @@ La composició prioritza blanc, alineació esquerra, marges regulars, títols ll
 
 La revisió visual afecta la benvinguda, l'accés i el registre, els perfils, la lliga, les campanyes, els diàlegs, la navegació i la icona de Bloodbag. Les dades i el funcionament de Firebase es conserven.
 
-## Validació d'aquesta entrega
+## Històric de validació de la v0.3
 
 `assembleDebug`, `testDebugUnitTest` i `lintDebug` completats el 12/11/2026: 7 proves unitàries superades, 0 errors de Lint i 9 advertiments. Revisió visual de benvinguda, accés i classificació en un emulador Android 17. La benvinguda també s'ha revisat a 320 dp d'amplada i amb text al 130%: la il·lustració es retira per donar espai al titular. Les pantalles es poden desplaçar verticalment.
 

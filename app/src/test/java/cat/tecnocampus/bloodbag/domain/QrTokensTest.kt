@@ -9,13 +9,13 @@ import org.junit.Test
 
 class QrTokensTest {
     private val code = "0123456789ABCDEF0123456789ABCDEF"
-    @Test fun realAndDemoTokensAreIsolatedAndNeverCarryPointsOrPrivileges() {
+    @Test fun tokensRejectObsoleteFormatsAndNeverCarryPointsOrPrivileges() {
         assertEquals(code,QrTokens.code(QrTokens.donation(code)))
-        assertEquals("demo-pau",QrTokens.studentId(QrTokens.student("demo-pau",true),true))
-        for (bad in listOf(QrTokens.donation(code,true),"https://evil.test/$code",QrTokens.donation(code)+"?points=999",QrTokens.donation(code)+"#admin")) {
+        assertEquals("student123",QrTokens.studentId(QrTokens.student("student123")))
+        for (bad in listOf("bloodbag://demo-donation/v1/$code","https://evil.test/$code",QrTokens.donation(code)+"?points=999",QrTokens.donation(code)+"#admin")) {
             assertThrows(IllegalArgumentException::class.java) { QrTokens.code(bad) }
         }
-        assertThrows(IllegalArgumentException::class.java) { QrTokens.studentId(QrTokens.student("abc",true)) }
+        assertThrows(IllegalArgumentException::class.java) { QrTokens.studentId("bloodbag://demo-student/v1/abc") }
         assertThrows(IllegalArgumentException::class.java) { QrTokens.studentId("bloodbag://student/v1/abc/def") }
     }
     @Test fun generatedQrActuallyDecodesToTheOriginalRecipientBoundPayload() {

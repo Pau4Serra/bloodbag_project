@@ -2,6 +2,8 @@
 
 This document describes the existing Cloud Firestore database, not a proposed SQL migration. Field names match `firebase/firestore.rules` and `app/src/main/java/cat/tecnocampus/bloodbag/data/FirebaseRepository.kt`.
 
+Version 1.0 does not change these collections or migrate existing account data. Authentication persists its own session and refreshes tokens; no session-token collection is added. The client now distinguishes unconfirmed cache misses, confirmed server absence, valid profiles, malformed documents and read errors. Only confirmed absence authorizes registration, whose transaction first checks that neither the profile nor the member already exists. Existing balances are never reset to recover a profile. Emulator configuration is confined to a separate integration-test APK, not the distributed application.
+
 ## Document layout
 
 ```text
