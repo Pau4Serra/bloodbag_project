@@ -23,8 +23,10 @@ function buildPlan(documents, base, keepUids, studentUids) {
     if (parts.length === 2 && parts[0] === 'profiles' && keep.has(parts[1])) {
       counts.profilesKept++;
     } else if (parts.length === 2 && parts[0] === 'members' && keep.has(parts[1])) {
-      writes.push({ update:{ name:d.name,fields:{ points:{ integerValue:'0' },donationCount:{ integerValue:'0' },lastClaimId:{ stringValue:'' } } },
-        updateMask:{ fieldPaths:['points','donationCount','lastClaimId'] },currentDocument,
+      const fields = { points:{ integerValue:'0' },donationCount:{ integerValue:'0' },lastClaimId:{ stringValue:'' } };
+      if (d.fields?.referralPoints) fields.referralPoints = { integerValue:'0' };
+      writes.push({ update:{ name:d.name,fields },
+        updateMask:{ fieldPaths:Object.keys(fields) },currentDocument,
         updateTransforms:[{ fieldPath:'updatedAt',setToServerValue:'REQUEST_TIME' }] });
       counts.membersReset++;
     } else if (parts.length === 2 && parts[0] === 'degrees') {
@@ -109,13 +111,17 @@ async function main() {
       assert.equal(f.points?.integerValue,'0');
       assert.equal(f.donationCount?.integerValue,'0');
       assert.equal(f.lastClaimId?.stringValue,'');
-      const affiliations = fields => Object.fromEntries(Object.entries(fields).filter(([key])=>!['points','donationCount','lastClaimId','updatedAt'].includes(key)));
+      if (f.referralPoints) assert.equal(f.referralPoints.integerValue,'0');
+      const affiliations = fields => Object.fromEntries(Object.entries(fields).filter(([key])=>!['points','donationCount','referralPoints','lastClaimId','updatedAt'].includes(key)));
       assert.deepEqual(affiliations(f),affiliations(previous.get(d.name).fields),'A retained affiliation changed');
       members++;
     } else if (parts[0] === 'degrees') {
       assert.equal(f.enrolled?.integerValue,'0');
       assert.deepEqual(f.name,previous.get(d.name).fields.name);
       degrees++;
+    } else if (parts[0] === 'leagueTeams') {
+      // The scoring trigger may already have regenerated a retained team after the atomic reset.
+      assert.equal(f.points?.integerValue,'0');
     } else throw Error('Unexpected document remains after reset; concurrent activity may require review');
   }
   assert.equal(profiles,plan.counts.profilesKept);

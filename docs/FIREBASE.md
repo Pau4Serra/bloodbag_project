@@ -1,5 +1,7 @@
 # Firebase — Bloodbag Project v1.0
 
+Per als canvis de la v1.1 i el seu desplegament, consulta [Referits, classificació i exportacions](REFERRALS_AND_EXPORTS.md).
+
 ## Sessió i recuperació del perfil (v1.0)
 
 Authentication desa i renova la sessió amb el seu SDK; no es creen documents de tokens a Firestore ni es desen contrasenyes en preferències de l’app. El rol es llegeix del token vàlid disponible, sense forçar una renovació de xarxa en cada recreació d’Activity. La verificació del correu i el reintent explícit de permisos sí que poden forçar una renovació.
@@ -43,7 +45,8 @@ El helper reutilitza Firebase CLI instal·lat globalment. Si no el troba, define
 | --- | --- | --- |
 | `profiles/{uid}` | Nom, correu, grau, curs i `yearKey` | Propietari verificat i administradors autoritzats |
 | `profiles/{uid}/donations/{campaignId}` | Rebut i punts de donació | Propietari i administradors; creació amb transacció vàlida |
-| `members/{uid}` | Grau, curs, `yearKey`, punts i comptador | Lectura institucional o administració; sense noms o correus |
+| `members/{uid}` | Grau, curs, `yearKey`, punts i comptador | Saldo individual, accessible pel titular i administració a partir de la v1.1 |
+| `leagueTeams/{yearKey}` | Grau, curs i punts totals | Lectura institucional o administració a partir de la v1.1 |
 | `degrees/{id}` | Nom i cens oficial de matriculats | Lectura verificada; escriptura administrativa |
 | `campaigns/{id}` | Dates, lloc, franges i publicació | Estudiants: publicades; administració: totes i escriptura validada |
 | `reservations/{uid}` | Una reserva actual, amb estat | Propietari i administradors; reserva/cancel·lació del propietari |

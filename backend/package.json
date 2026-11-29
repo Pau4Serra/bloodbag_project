@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "test:rules": "node --test --test-concurrency=1 tests/firestore.rules.test.mjs",
-    "test:migration": "node --test tests/firestore-year-migration.test.mjs"
+    "test:migration": "node --test tests/firestore-year-migration.test.mjs",
+    "test:exports": "node --test --test-concurrency=1 tests/firestore.exports.test.mjs"
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "6.0.0",

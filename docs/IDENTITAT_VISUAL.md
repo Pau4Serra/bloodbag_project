@@ -36,6 +36,12 @@ La composició prioritza blanc, alineació esquerra, marges regulars, títols ll
 
 La revisió visual afecta la benvinguda, l'accés i el registre, els perfils, la lliga, les campanyes, els diàlegs, la navegació i la icona de Bloodbag. Les dades i el funcionament de Firebase es conserven.
 
+## Stories de la v1.1.6
+
+La imatge de campanya es genera a Android amb `StoryImage.kt` per al compositor d’Instagram. Té format 1080 × 1920, fons ocre `#F5AF03`, negre i blanc, la icona original de BLOODBAG i el PNG oficial horitzontal TecnoCampus–UPF sense recolorir ni deformar. El titular «El campus que dona vida.» es presenta en dues línies compactes i el lema és «Fem equip, donem vida.». La targeta mostra només el nom i el dia de la campanya. Queden 936 × 360 píxels completament lliures per a l’adhesiu d’enllaç real d’Instagram, entre la invitació i el peu institucional.
+
+El renderitzat adapta la mida del títol al límit admès de 100 caràcters. `StoryImageTest` genera PNG amb el mateix flux que Instagram, comprova que la zona de l’adhesiu sigui uniforme i exporta la vista del diàleg reduït a dues accions. Les captures es conserven a `output/v1.1.6/`.
+
 ## Històric de validació de la v0.3
 
 `assembleDebug`, `testDebugUnitTest` i `lintDebug` completats el 12/11/2026: 7 proves unitàries superades, 0 errors de Lint i 9 advertiments. Revisió visual de benvinguda, accés i classificació en un emulador Android 17. La benvinguda també s'ha revisat a 320 dp d'amplada i amb text al 130%: la il·lustració es retira per donar espai al titular. Les pantalles es poden desplaçar verticalment.

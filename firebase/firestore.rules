@@ -16,6 +16,63 @@ service cloud.firestore {
     function memberPath(uid) { return /databases/$(database)/documents/members/$(uid); }
     function claimPath(id) { return /databases/$(database)/documents/donationCodes/$(id); }
     function receiptPath(uid, campaignId) { return /databases/$(database)/documents/profiles/$(uid)/donations/$(campaignId); }
+    function campaignPath(id) { return /databases/$(database)/documents/campaigns/$(id); }
+    function invitePath(code) { return /databases/$(database)/documents/referralLinks/$(code); }
+    function inviteOwnerPath(uid, id) { return /databases/$(database)/documents/profiles/$(uid)/referralLinks/$(id); }
+    function actionPath(uid) { return /databases/$(database)/documents/referralActions/$(uid); }
+    function referralPath(id, uid) { return /databases/$(database)/documents/campaigns/$(id)/referrals/$(uid); }
+    function teamPath(key) { return /databases/$(database)/documents/leagueTeams/$(key); }
+
+    function student() { return campus() && !admin(); }
+    function activeCampaign(id) {
+      let c = get(campaignPath(id)).data;
+      return c.published == true && c.endAt > request.time;
+    }
+    function teamDelta(member, points) {
+      let teamDoc = teamPath(member.yearKey);
+      let team = getAfter(teamDoc).data;
+      let previous = exists(teamDoc) ? get(teamDoc).data.points : 0;
+      return team.degreeId == member.degreeId && team.year == member.year
+        && team.points == previous + points;
+    }
+    function freshReferral(guest, action, inviter) {
+      let receiptDoc = referralPath(action.campaignId, guest);
+      let receipt = getAfter(receiptDoc).data;
+      return action.createdAt == request.time && !exists(receiptDoc)
+        && receipt.createdAt == request.time && receipt.code == action.code
+        && receipt.inviterUid == inviter;
+    }
+    function referralMemberUpdate(uid) {
+      let action = getAfter(actionPath(request.auth.uid)).data;
+      return freshReferral(request.auth.uid, action, uid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['points', 'referralPoints', 'updatedAt'])
+        && request.resource.data.points == resource.data.points + 5
+        && request.resource.data.referralPoints == resource.data.get('referralPoints', 0) + 5
+        && request.resource.data.updatedAt == request.time
+        && teamDelta(resource.data, 5);
+    }
+    function pointsFromReferral(key, delta) {
+      let action = getAfter(actionPath(request.auth.uid)).data;
+      let receipt = getAfter(referralPath(action.campaignId, request.auth.uid)).data;
+      let member = get(memberPath(receipt.inviterUid)).data;
+      return student() && delta == 5 && member.yearKey == key
+        && request.resource.data.degreeId == member.degreeId && request.resource.data.year == member.year
+        && freshReferral(request.auth.uid, action, receipt.inviterUid);
+    }
+    function pointsFromDonation(key, delta) {
+      let uid = request.auth.uid;
+      let before = get(memberPath(uid)).data;
+      let after = getAfter(memberPath(uid)).data;
+      return before.yearKey == key && request.resource.data.degreeId == before.degreeId
+        && request.resource.data.year == before.year
+        && delta in [100, 115, 150, 165] && after.points == before.points + delta
+        && matchedRedemption(uid, after.lastClaimId);
+    }
+    function teamWrite(key, delta) {
+      return campus() && request.resource.data.keys().hasOnly(['degreeId', 'year', 'points'])
+        && ((delta == 5 && pointsFromReferral(key, delta))
+          || (delta in [100, 115, 150, 165] && pointsFromDonation(key, delta)));
+    }
 
     function validProfile(d) {
       return d.keys().hasOnly(['name', 'email', 'degreeId', 'year', 'yearKey', 'createdAt'])
@@ -55,6 +112,14 @@ service cloud.firestore {
         && getAfter(memberPath(uid)).data.donationCount == 0;
       allow list: if admin();
       allow update, delete: if false;
+      match /referralLinks/{campaignId} {
+        allow get: if student() && mine(uid);
+        allow create: if student() && mine(uid)
+          && request.resource.data.keys().hasOnly(['code'])
+          && request.resource.data.code is string && request.resource.data.code.size() == 22
+          && getAfter(invitePath(request.resource.data.code)).data.inviterUid == uid
+          && getAfter(invitePath(request.resource.data.code)).data.campaignId == campaignId;
+      }
       match /donations/{campaignId} {
         allow read: if mine(uid) || admin();
         allow create: if mine(uid)
@@ -65,8 +130,8 @@ service cloud.firestore {
       }
     }
     match /members/{uid} {
-      // No name, email, health information or blood group is exposed here.
-      allow read: if campus() || admin();
+      allow get: if mine(uid) || admin();
+      allow list: if admin();
       allow create: if mine(uid)
         && request.resource.data.keys().hasOnly(['degreeId', 'year', 'yearKey', 'points', 'donationCount', 'lastClaimId', 'updatedAt'])
         && request.resource.data.degreeId == getAfter(profilePath(uid)).data.degreeId
@@ -78,8 +143,34 @@ service cloud.firestore {
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['points', 'donationCount', 'lastClaimId', 'updatedAt'])
         && request.resource.data.lastClaimId is string
         && request.resource.data.lastClaimId.matches('^[a-f0-9]{64}$')
-        && matchedRedemption(uid, request.resource.data.lastClaimId);
+        && matchedRedemption(uid, request.resource.data.lastClaimId)
+        && teamDelta(resource.data, request.resource.data.points - resource.data.points);
+      allow update: if student() && request.auth.uid != uid && referralMemberUpdate(uid);
       allow delete: if false;
+    }
+    match /leagueTeams/{yearKey} {
+      allow read: if campus() || admin();
+      allow create: if teamWrite(yearKey, request.resource.data.points);
+      allow update: if teamWrite(yearKey, request.resource.data.points - resource.data.points);
+    }
+    match /referralLinks/{code} {
+      allow get: if student() && code.size() == 22;
+      allow create: if student() && code.size() == 22
+        && request.resource.data.keys().hasOnly(['inviterUid', 'campaignId', 'degreeId', 'year', 'yearKey'])
+        && request.resource.data.inviterUid == request.auth.uid
+        && request.resource.data.campaignId is string && activeCampaign(request.resource.data.campaignId)
+        && getAfter(inviteOwnerPath(request.auth.uid, request.resource.data.campaignId)).data.code == code
+        && request.resource.data.degreeId == get(memberPath(request.auth.uid)).data.degreeId
+        && request.resource.data.year == get(memberPath(request.auth.uid)).data.year
+        && request.resource.data.yearKey == get(memberPath(request.auth.uid)).data.yearKey;
+    }
+    match /referralActions/{uid} {
+      allow create, update: if student() && mine(uid)
+        && request.resource.data.keys().hasOnly(['campaignId', 'code', 'createdAt'])
+        && request.resource.data.campaignId is string
+        && request.resource.data.code is string
+        && freshReferral(uid, request.resource.data,
+          get(invitePath(request.resource.data.code)).data.inviterUid);
     }
     match /degrees/{id} {
       allow read: if campus() || admin();
@@ -101,6 +192,28 @@ service cloud.firestore {
         && request.resource.data.slots is list && request.resource.data.slots.size() > 0 && request.resource.data.slots.size() <= 24
         && request.resource.data.published is bool;
       allow delete: if false;
+      match /referrals/{guest} {
+        function validReferral(d) {
+          let link = get(invitePath(d.code)).data;
+          let before = get(memberPath(d.inviterUid)).data;
+          let after = getAfter(memberPath(d.inviterUid)).data;
+          return link.inviterUid == d.inviterUid && link.campaignId == id
+            && activeCampaign(id) && exists(profilePath(guest))
+            && getAfter(actionPath(guest)).data.campaignId == id
+            && getAfter(actionPath(guest)).data.code == d.code
+            && getAfter(actionPath(guest)).data.createdAt == request.time
+            && after.points == before.points + 5
+            && after.referralPoints == before.get('referralPoints', 0) + 5;
+        }
+        allow get: if student() && mine(guest);
+        allow read: if admin();
+        allow create: if student() && mine(guest)
+          && request.resource.data.keys().hasOnly(['code', 'inviterUid', 'points', 'createdAt'])
+          && request.resource.data.code is string && request.resource.data.code.size() == 22
+          && request.resource.data.inviterUid is string && request.resource.data.inviterUid != guest
+          && request.resource.data.points == 5 && request.resource.data.createdAt == request.time
+          && validReferral(request.resource.data);
+      }
     }
     match /donationCodes/{id} {
       allow get: if admin() || (campus() && resource.data.uid == request.auth.uid);
@@ -145,6 +258,18 @@ service cloud.firestore {
           && getAfter(memberPath(uid)).data.donationCount == get(memberPath(uid)).data.donationCount + 1
           && getAfter(receiptPath(uid, resource.data.campaignId)).data.createdAt == request.time)
       );
+    }
+    match /exportAudits/{id} {
+      allow create: if admin()
+        && request.resource.data.keys().hasOnly(['uid', 'scope', 'createdAt'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.scope in ['summary', 'complete']
+        && request.resource.data.createdAt == request.time
+        && (request.resource.data.scope == 'summary'
+          || (request.auth.token.auth_time is int
+            && request.auth.token.auth_time >= request.time.toMillis() / 1000 - 300
+            && request.auth.token.auth_time <= request.time.toMillis() / 1000));
+      allow read, update, delete: if false;
     }
     match /{document=**} { allow read, write: if false; }
   }

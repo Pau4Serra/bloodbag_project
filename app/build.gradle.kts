@@ -11,9 +11,16 @@ android {
         applicationId = "cat.tecnocampus.bloodbag"
         minSdk = 26
         targetSdk = 36
-        versionCode = 10
-        versionName = "1.0.0"
+        versionCode = 20
+        versionName = "1.1.9"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        val metaAppId = providers.gradleProperty("bloodbagMetaAppId")
+            .orElse(providers.environmentVariable("BLOODBAG_META_APP_ID"))
+            .orElse("1464195181895444").get().trim()
+        require(metaAppId.isEmpty() || metaAppId.matches(Regex("[0-9]+"))) { "bloodbagMetaAppId must be numeric" }
+        buildConfigField("String", "META_APP_ID", "\"$metaAppId\"")
+        buildConfigField("String", "INVITATION_ORIGIN", "\"https://bloodbag-project.web.app\"")
+        manifestPlaceholders["bloodbagInviteScheme"] = "bloodbag"
     }
     buildFeatures { compose = true; buildConfig = true }
     buildTypes {
@@ -21,6 +28,8 @@ android {
             initWith(getByName("debug"))
             applicationIdSuffix = ".integration"
             matchingFallbacks += "debug"
+            buildConfigField("String", "INVITATION_ORIGIN", "\"http://10.0.2.2:5000\"")
+            manifestPlaceholders["bloodbagInviteScheme"] = "bloodbag-demo"
         }
     }
     // Isolated test package and Firebase configuration; never included in normal APKs.
@@ -32,6 +41,7 @@ android {
 }
 
 dependencies {
+    implementation("net.lingala.zip4j:zip4j:2.11.6")
     implementation(platform("androidx.compose:compose-bom:2026.02.01"))
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.compose.ui:ui")

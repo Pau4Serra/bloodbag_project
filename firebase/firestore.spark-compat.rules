@@ -1,0 +1,270 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function campus() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string
+        && request.auth.token.email.matches('^[^@]+@(edu\\.)?tecnocampus\\.cat$');
+    }
+    function admin() {
+      return request.auth != null && request.auth.token.email_verified == true
+        && request.auth.token.get('admin', false) == true;
+    }
+    function mine(uid) { return campus() && request.auth.uid == uid; }
+    function profilePath(uid) { return /databases/$(database)/documents/profiles/$(uid); }
+    function memberPath(uid) { return /databases/$(database)/documents/members/$(uid); }
+    function claimPath(id) { return /databases/$(database)/documents/donationCodes/$(id); }
+    function receiptPath(uid, campaignId) { return /databases/$(database)/documents/profiles/$(uid)/donations/$(campaignId); }
+
+    function validProfile(d) {
+      return d.keys().hasOnly(['name', 'email', 'degreeId', 'year', 'yearKey', 'createdAt'])
+        && d.name is string && d.name.size() > 0 && d.name.size() <= 60
+        && d.email == request.auth.token.email
+        && d.degreeId is string && exists(/databases/$(database)/documents/degrees/$(d.degreeId))
+        && d.year is int && d.year >= 1 && d.year <= 4
+        && d.yearKey == d.degreeId + '-' + string(d.year)
+        && d.createdAt == request.time;
+    }
+    function validClaim(id, uid) {
+      let c = get(claimPath(id)).data;
+      return c.uid == uid && c.status == 'issued' && c.expiresAt > request.time
+        && c.points is int && c.points in [100, 150, 115, 165]
+        && c.campaignId is string
+        && !exists(receiptPath(uid, c.campaignId));
+    }
+    function matchedRedemption(uid, id) {
+      let c = get(claimPath(id)).data;
+      let before = get(memberPath(uid)).data;
+      let after = getAfter(memberPath(uid)).data;
+      let receipt = getAfter(receiptPath(uid, c.campaignId)).data;
+      return validClaim(id, uid)
+        && after.points == before.points + c.points
+        && after.donationCount == before.donationCount + 1
+        && after.lastClaimId == id && after.updatedAt == request.time
+        && receipt.claimId == id && receipt.campaignId == c.campaignId
+        && receipt.points == c.points && receipt.createdAt == request.time
+        && getAfter(claimPath(id)).data.status == 'used'
+        && getAfter(claimPath(id)).data.consumedAt == request.time;
+    }
+
+    match /profiles/{uid} {
+      allow get: if mine(uid) || admin();
+      allow create: if mine(uid) && validProfile(request.resource.data)
+        && getAfter(memberPath(uid)).data.points == 0
+        && getAfter(memberPath(uid)).data.donationCount == 0;
+      allow list: if admin();
+      allow update, delete: if false;
+      match /donations/{campaignId} {
+        allow read: if mine(uid) || admin();
+        allow create: if mine(uid)
+          && request.resource.data.keys().hasOnly(['campaignId', 'claimId', 'points', 'createdAt'])
+          && request.resource.data.campaignId == campaignId
+          && matchedRedemption(uid, request.resource.data.claimId);
+        allow update, delete: if false;
+      }
+    }
+    match /members/{uid} {
+      // No name, email, health information or blood group is exposed here.
+      allow read: if campus() || admin();
+      allow create: if mine(uid)
+        && request.resource.data.keys().hasOnly(['degreeId', 'year', 'yearKey', 'points', 'donationCount', 'lastClaimId', 'updatedAt'])
+        && request.resource.data.degreeId == getAfter(profilePath(uid)).data.degreeId
+        && request.resource.data.year == getAfter(profilePath(uid)).data.year
+        && request.resource.data.yearKey == getAfter(profilePath(uid)).data.yearKey
+        && request.resource.data.points == 0 && request.resource.data.donationCount == 0
+        && request.resource.data.lastClaimId == '' && request.resource.data.updatedAt == request.time;
+      allow update: if mine(uid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['points', 'donationCount', 'lastClaimId', 'updatedAt'])
+        && request.resource.data.lastClaimId is string
+        && request.resource.data.lastClaimId.matches('^[a-f0-9]{64}$')
+        && matchedRedemption(uid, request.resource.data.lastClaimId);
+      allow delete: if false;
+    }
+    match /degrees/{id} {
+      allow read: if campus() || admin();
+      allow create, update: if admin()
+        && request.resource.data.keys().hasOnly(['name', 'enrolled'])
+        && request.resource.data.name is string && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 160
+        && request.resource.data.enrolled is int && request.resource.data.enrolled >= 0 && request.resource.data.enrolled <= 100000;
+      allow delete: if false;
+    }
+    match /campaigns/{id} {
+      allow read: if admin() || (campus() && resource.data.published == true);
+      allow create, update: if admin()
+        && request.resource.data.keys().hasOnly(['title', 'location', 'startAt', 'endAt', 'slots', 'published'])
+        && request.resource.data.title is string && request.resource.data.title.size() > 0 && request.resource.data.title.size() <= 100
+        && request.resource.data.location is string && request.resource.data.location.size() > 0 && request.resource.data.location.size() <= 160
+        && request.resource.data.startAt is timestamp && request.resource.data.endAt is timestamp
+        && request.resource.data.endAt > request.resource.data.startAt
+        && request.resource.data.slots is list && request.resource.data.slots.size() > 0 && request.resource.data.slots.size() <= 24
+        && request.resource.data.published is bool;
+      allow delete: if false;
+    }
+    match /donationCodes/{id} {
+      allow get: if admin() || (campus() && resource.data.uid == request.auth.uid);
+      allow create: if admin() && id.matches('^[a-f0-9]{64}$')
+        && request.resource.data.keys().hasOnly(['uid', 'campaignId', 'points', 'status', 'expiresAt', 'issuedBy', 'createdAt'])
+        && request.resource.data.uid is string && exists(profilePath(request.resource.data.uid))
+        && request.resource.data.campaignId is string
+        && get(/databases/$(database)/documents/campaigns/$(request.resource.data.campaignId)).data.published == true
+        && get(/databases/$(database)/documents/campaigns/$(request.resource.data.campaignId)).data.endAt > request.time
+        && !exists(receiptPath(request.resource.data.uid, request.resource.data.campaignId))
+        && request.resource.data.points is int && request.resource.data.points in [100, 115, 150, 165]
+        && request.resource.data.status == 'issued' && request.resource.data.issuedBy == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.expiresAt is timestamp && request.resource.data.expiresAt > request.time
+        && request.resource.data.expiresAt <= request.time + duration.value(7, 'd');
+      allow list, delete: if false;
+      allow update: if campus() && resource.data.uid == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'consumedAt'])
+        && request.resource.data.status == 'used' && request.resource.data.consumedAt == request.time
+        && matchedRedemption(request.auth.uid, id);
+    }
+    match /reservations/{uid} {
+      function validReservation(d) {
+        let c = get(/databases/$(database)/documents/campaigns/$(d.campaignId)).data;
+        return d.keys().hasOnly(['campaignId', 'slot', 'status', 'updatedAt'])
+          && c.published == true && c.endAt > request.time
+          && d.slot is string && d.slot in c.slots
+          && d.status == 'reserved' && d.updatedAt == request.time;
+      }
+      allow get: if mine(uid) || admin();
+      allow list: if admin();
+      allow delete: if false;
+      allow create: if mine(uid) && validReservation(request.resource.data);
+      allow update: if mine(uid) && (
+        (resource.data.status != 'reserved' && validReservation(request.resource.data))
+        || (resource.data.status == 'reserved'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+          && request.resource.data.status == 'cancelled' && request.resource.data.updatedAt == request.time)
+        || (resource.data.status == 'reserved'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+          && request.resource.data.status == 'attended' && request.resource.data.updatedAt == request.time
+          && getAfter(memberPath(uid)).data.donationCount == get(memberPath(uid)).data.donationCount + 1
+          && getAfter(receiptPath(uid, resource.data.campaignId)).data.createdAt == request.time)
+      );
+    }
+
+    function inviteStudent() { return campus() && !admin(); }
+    function inviteCampaign(id) { return /databases/$(database)/documents/campaigns/$(id); }
+    function inviteCode(code) { return /databases/$(database)/documents/referralLinks/$(code); }
+    function inviteOwner(uid, id) { return /databases/$(database)/documents/profiles/$(uid)/referralLinks/$(id); }
+    function inviteAction(uid) { return /databases/$(database)/documents/referralActions/$(uid); }
+    function inviteReceipt(id, uid) { return /databases/$(database)/documents/campaigns/$(id)/referrals/$(uid); }
+    function inviteTeam(key) { return /databases/$(database)/documents/leagueTeams/$(key); }
+    function inviteActive(id) {
+      let c = get(inviteCampaign(id)).data;
+      return c.published == true && c.endAt > request.time;
+    }
+    function inviteFresh(guest, action, inviter) {
+      let receiptDoc = inviteReceipt(action.campaignId, guest);
+      let receipt = getAfter(receiptDoc).data;
+      return action.createdAt == request.time && !exists(receiptDoc)
+        && receipt.createdAt == request.time && receipt.code == action.code && receipt.inviterUid == inviter;
+    }
+    function inviteTeamDelta(member) {
+      let teamDoc = inviteTeam(member.yearKey);
+      let team = getAfter(teamDoc).data;
+      let previous = exists(teamDoc) ? get(teamDoc).data.points : 0;
+      return team.degreeId == member.degreeId && team.year == member.year && team.points == previous + 5;
+    }
+    function inviteCredit(uid) {
+      let action = getAfter(inviteAction(request.auth.uid)).data;
+      return inviteFresh(request.auth.uid, action, uid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['points', 'referralPoints', 'updatedAt'])
+        && request.resource.data.points == resource.data.points + 5
+        && request.resource.data.referralPoints == resource.data.get('referralPoints', 0) + 5
+        && request.resource.data.updatedAt == request.time && inviteTeamDelta(resource.data);
+    }
+    function inviteTeamCredit(key) {
+      let action = getAfter(inviteAction(request.auth.uid)).data;
+      let receipt = getAfter(inviteReceipt(action.campaignId, request.auth.uid)).data;
+      let member = get(memberPath(receipt.inviterUid)).data;
+      return inviteStudent() && member.yearKey == key
+        && request.resource.data.degreeId == member.degreeId && request.resource.data.year == member.year
+        && inviteFresh(request.auth.uid, action, receipt.inviterUid);
+    }
+    function donationTeamCredit(key, delta) {
+      let donor = request.auth.uid;
+      let priorBalance = get(memberPath(donor)).data;
+      let writtenBalance = getAfter(memberPath(donor)).data;
+      return priorBalance.yearKey == key && request.resource.data.degreeId == priorBalance.degreeId
+        && request.resource.data.year == priorBalance.year && writtenBalance.points == priorBalance.points + delta
+        && matchedRedemption(donor, writtenBalance.lastClaimId);
+    }
+    function sparkTeamWrite(key, delta) {
+      return campus() && request.resource.data.keys().hasOnly(['degreeId','year','points'])
+        && ((delta == 5 && inviteTeamCredit(key))
+          || (delta in [100,115,150,165] && donationTeamCredit(key, delta)));
+    }
+    match /members/{uid} {
+      allow update: if inviteStudent() && request.auth.uid != uid && inviteCredit(uid);
+    }
+    match /leagueTeams/{key} {
+      allow read: if campus() || admin();
+      allow create: if sparkTeamWrite(key, request.resource.data.points);
+      allow update: if sparkTeamWrite(key, request.resource.data.points - resource.data.points);
+    }
+    match /profiles/{uid}/referralLinks/{campaignId} {
+      allow get: if inviteStudent() && mine(uid);
+      allow create: if inviteStudent() && mine(uid)
+        && request.resource.data.keys().hasOnly(['code'])
+        && request.resource.data.code is string && request.resource.data.code.size() == 22
+        && getAfter(inviteCode(request.resource.data.code)).data.inviterUid == uid
+        && getAfter(inviteCode(request.resource.data.code)).data.campaignId == campaignId;
+    }
+    match /referralLinks/{code} {
+      allow get: if inviteStudent() && code.size() == 22;
+      allow create: if inviteStudent() && code.size() == 22
+        && request.resource.data.keys().hasOnly(['inviterUid','campaignId','degreeId','year','yearKey'])
+        && request.resource.data.inviterUid == request.auth.uid
+        && request.resource.data.campaignId is string && inviteActive(request.resource.data.campaignId)
+        && getAfter(inviteOwner(request.auth.uid, request.resource.data.campaignId)).data.code == code
+        && request.resource.data.degreeId == get(memberPath(request.auth.uid)).data.degreeId
+        && request.resource.data.year == get(memberPath(request.auth.uid)).data.year
+        && request.resource.data.yearKey == get(memberPath(request.auth.uid)).data.yearKey;
+    }
+    match /referralActions/{uid} {
+      allow create, update: if inviteStudent() && mine(uid)
+        && request.resource.data.keys().hasOnly(['campaignId','code','createdAt'])
+        && request.resource.data.campaignId is string && request.resource.data.code is string
+        && inviteFresh(uid, request.resource.data, get(inviteCode(request.resource.data.code)).data.inviterUid);
+    }
+    match /campaigns/{id}/referrals/{guest} {
+      function validReferral(d) {
+        let link = get(inviteCode(d.code)).data;
+        let before = get(memberPath(d.inviterUid)).data;
+        let after = getAfter(memberPath(d.inviterUid)).data;
+        let action = getAfter(inviteAction(guest)).data;
+        return link.inviterUid == d.inviterUid && link.campaignId == id
+          && inviteActive(id) && exists(profilePath(guest))
+          && action.campaignId == id && action.code == d.code && action.createdAt == request.time
+          && after.points == before.points + 5 && after.referralPoints == before.get('referralPoints', 0) + 5;
+      }
+      allow get: if inviteStudent() && mine(guest);
+      allow read: if admin();
+      allow create: if inviteStudent() && mine(guest)
+        && request.resource.data.keys().hasOnly(['code','inviterUid','points','createdAt'])
+        && request.resource.data.code is string && request.resource.data.code.size() == 22
+        && request.resource.data.inviterUid is string && request.resource.data.inviterUid != guest
+        && request.resource.data.points == 5 && request.resource.data.createdAt == request.time
+        && validReferral(request.resource.data);
+    }
+
+    match /exportAudits/{id} {
+      allow create: if admin()
+        && request.resource.data.keys().hasOnly(['uid', 'scope', 'createdAt'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.scope in ['summary', 'complete']
+        && request.resource.data.createdAt == request.time
+        && (request.resource.data.scope == 'summary'
+          || (request.auth.token.auth_time is int
+            && request.auth.token.auth_time >= request.time.toMillis() / 1000 - 300
+            && request.auth.token.auth_time <= request.time.toMillis() / 1000));
+      allow read, update, delete: if false;
+    }
+    match /{document=**} { allow read, write: if false; }
+  }
+}

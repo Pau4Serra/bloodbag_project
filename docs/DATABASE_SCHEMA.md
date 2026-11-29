@@ -1,8 +1,8 @@
 # Bloodbag database schema
 
-This document describes the existing Cloud Firestore database, not a proposed SQL migration. Field names match `firebase/firestore.rules` and `app/src/main/java/cat/tecnocampus/bloodbag/data/FirebaseRepository.kt`.
+This document describes the Cloud Firestore database. The [referrals and exports guide](REFERRALS_AND_EXPORTS.md) covers the new collections and deployment prerequisites.
 
-Version 1.0 does not change these collections or migrate existing account data. Authentication persists its own session and refreshes tokens; no session-token collection is added. The client now distinguishes unconfirmed cache misses, confirmed server absence, valid profiles, malformed documents and read errors. Only confirmed absence authorizes registration, whose transaction first checks that neither the profile nor the member already exists. Existing balances are never reset to recover a profile. Emulator configuration is confined to a separate integration-test APK, not the distributed application.
+Authentication persists and refreshes its session. Only confirmed absence of a profile authorizes registration, whose transaction first checks that neither the profile nor the member already exists. The v1.1 rollout computes team totals from existing balances. Emulator configuration is confined to a separate integration-test APK.
 
 ## Document layout
 
@@ -11,7 +11,8 @@ Firebase Authentication                 Identity, verified email, admin custom c
 Firestore
 ├── profiles/{uid}                       Private student profile
 │   └── donations/{campaignId}           Immutable donation receipt
-├── members/{uid}                        Shared leaderboard counters
+├── members/{uid}                        Individual scores and donation counters
+├── leagueTeams/{yearKey}                  Shared team aggregates
 ├── degrees/{degreeId}                   Degree catalogue and official census
 ├── campaigns/{campaignId}               Campaign schedule and publication
 ├── reservations/{uid}                   Student's current reservation
@@ -57,19 +58,20 @@ All fields listed below are required in normal app-created documents except `con
 
 The document ID is the Firebase Authentication UID. Client updates and deletes are denied, including for administrators; corrections require trusted administrative tooling. Profiles and initial member counters are created atomically.
 
-### `members/{uid}` — shared leaderboard data
+### `members/{uid}` - individual scores
 
 | Field | Type | Initial value / meaning |
 | --- | --- | --- |
 | `degreeId` | string | Must match the profile on creation |
 | `year` | integer | 1–4; must match the profile on creation |
 | `yearKey` | string | Must match the profile on creation; `{degreeId}-{year}` |
-| `points` | integer | `0`; increases by the redeemed code's points |
+| `points` | integer | `0`; increases with donation and referral points |
 | `donationCount` | integer | `0`; increases by one per redemption |
+| `referralPoints` | integer | Optional; increases by five when another student uses a referral |
 | `lastClaimId` | string | Initially `""`; then a 64-character lowercase SHA-256 hash |
 | `updatedAt` | timestamp | Server time of creation or redemption |
 
-Contains no name, email, blood group or health information. Team identifiers cannot be changed by the client. Rankings are computed from these counters; there is no leaderboard collection or separate year entity. All students in the same degree and year share a team regardless of their former A/B group. Degree rankings use the official degree census when available; year rankings use total points without a year census.
+Team identifiers cannot be changed by the client. A Cloud Function recalculates `leagueTeams/{yearKey}` from these counters. All students in the same degree and year share a team regardless of their former A/B group. Degree rankings use the official degree census when available. Year rankings use total points without a year census.
 
 ### `degrees/{degreeId}` — degree catalogue
 
@@ -146,11 +148,13 @@ Redemption rules do not recheck campaign publication or campaign end: code expir
 | --- | --- | --- |
 | Profiles | Owner: individual get; admin: get/list | Owner: atomic creation only |
 | Donation receipts | Owner and admin: get/list | Owner: valid atomic redemption only |
-| Members | Campus users and admins | Owner: initial creation and valid redemption only |
+| Members | Owner: individual get; admin: get/list | Owner: initial creation and valid redemption only |
+| League teams | Verified campus users and admins | Server only |
 | Degrees | Campus users and admins | Admin: validated create/update |
 | Campaigns | Campus users: published only; admin: all | Admin: validated create/update |
 | Reservations | Owner: individual get; admin: get/list | Owner: validated booking, cancellation or attendance |
 | Donation codes | Recipient campus user or admin: individual get; no list | Admin: validated issuance; recipient: atomic consumption |
+| Export audits | No client reads | Verified admin: create own `uid`, `scope` and server timestamp only; complete exports require recent authentication; no updates/deletes |
 
 All client deletes and unspecified paths are denied. Passwords and custom claims belong to Firebase Authentication, not profile documents. No cloud blood group or clinical history is stored.
 

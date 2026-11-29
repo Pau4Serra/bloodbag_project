@@ -1,0 +1,6 @@
+:root { font-family: system-ui, sans-serif; color: #211922; background: #f8f4f6; }
+main { box-sizing: border-box; max-width: 40rem; margin: 10vh auto; padding: 2rem; background: white; border-radius: 1rem; }
+strong, a { color: #98123c; }
+h1 { font-size: clamp(2rem, 8vw, 3.5rem); line-height: 1.05; }
+p { line-height: 1.6; }
+input { box-sizing: border-box; display: block; width: 100%; margin-top: .5rem; padding: .75rem; font: 1rem monospace; }

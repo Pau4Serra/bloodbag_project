@@ -1,0 +1,12 @@
+    match /exportAudits/{id} {
+      allow create: if admin()
+        && request.resource.data.keys().hasOnly(['uid', 'scope', 'createdAt'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.scope in ['summary', 'complete']
+        && request.resource.data.createdAt == request.time
+        && (request.resource.data.scope == 'summary'
+          || (request.auth.token.auth_time is int
+            && request.auth.token.auth_time >= request.time.toMillis() / 1000 - 300
+            && request.auth.token.auth_time <= request.time.toMillis() / 1000));
+      allow read, update, delete: if false;
+    }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebase/rules-unit-testing';
-import { doc, getDoc, getDocs, collection, query, where, setDoc, updateDoc, writeBatch, runTransaction, serverTimestamp, Timestamp } from 'firebase/firestore';
+import { doc, getDoc, getDocs, collection, query, where, setDoc, updateDoc, writeBatch, runTransaction, increment, serverTimestamp, Timestamp } from 'firebase/firestore';
 const { planMigration } = createRequire(import.meta.url)('../../tools/firestore-year-migration.cjs');
 
 let env;
@@ -38,6 +38,7 @@ async function redeem(db,id,extra = 0,memberOverrides = {}) {
     tx.update(codeRef,{ status:'used', consumedAt:serverTimestamp() });
     tx.update(memberRef,{ points:member.points+code.points+extra, donationCount:member.donationCount+1, lastClaimId:id, updatedAt:serverTimestamp(),...memberOverrides });
     tx.set(receipt,{ campaignId:code.campaignId, claimId:id, points:code.points, createdAt:serverTimestamp() });
+    tx.set(doc(db,'leagueTeams',member.yearKey),{ degreeId:member.degreeId, year:member.year, points:increment(code.points) },{ merge:true });
     if (r.exists() && r.data().status==='reserved' && r.data().campaignId===code.campaignId) tx.update(reservation,{ status:'attended', updatedAt:serverTimestamp() });
   });
 }
@@ -101,9 +102,46 @@ test('students cannot grant themselves an admin role or issue a QR token',async 
 });
 
 test('no account, unverified account and outsider cannot read the league',async () => {
-  await assertFails(getDocs(collection(env.unauthenticatedContext().firestore(),'members')));
-  await assertFails(getDocs(collection(user('alice',false),'members')));
-  await assertFails(getDocs(collection(user('outsider',true,'outsider@gmail.com'),'members')));
+  await assertFails(getDocs(collection(env.unauthenticatedContext().firestore(),'leagueTeams')));
+  await assertFails(getDocs(collection(user('alice',false),'leagueTeams')));
+  await assertFails(getDocs(collection(user('outsider',true,'outsider@gmail.com'),'leagueTeams')));
+});
+
+const aliceInvite = "A".repeat(22);
+const bobInvite = "B".repeat(22);
+async function offerInvite(db, uid, code, campaignId = 'campus') {
+  const batch = writeBatch(db);
+  batch.set(doc(db,'referralLinks',code),{ inviterUid:uid, campaignId, degreeId:'info', year:4, yearKey:'info-4' });
+  batch.set(doc(db,'profiles',uid,'referralLinks',campaignId),{ code });
+  return batch.commit();
+}
+function useInvite(db, guest, inviter, code, { points = 5, team = true, campaignId = 'campus' } = {}) {
+  const batch = writeBatch(db);
+  batch.set(doc(db,'referralActions',guest),{ campaignId, code, createdAt:serverTimestamp() });
+  batch.set(doc(db,'campaigns',campaignId,'referrals',guest),{ code, inviterUid:inviter, points:5, createdAt:serverTimestamp() });
+  batch.update(doc(db,'members',inviter),{ points:increment(points), referralPoints:increment(5), updatedAt:serverTimestamp() });
+  if (team) batch.set(doc(db,'leagueTeams','info-4'),{ degreeId:'info', year:4, points:increment(5) },{ merge:true });
+  return batch.commit();
+}
+test('Spark awards five points once, without exposing member balances or allowing forged referrals', async () => {
+  const alice = user(), bob = user('bob'), guest = user('guest');
+  await register(alice);
+  await register(bob,'bob');
+  await register(guest,'guest');
+  await assertFails(offerInvite(alice,'alice',aliceInvite,'draft'));
+  await assertSucceeds(offerInvite(alice,'alice',aliceInvite));
+  await assertSucceeds(offerInvite(bob,'bob',bobInvite));
+  await assertFails(getDocs(collection(guest,'referralLinks')));
+  await assertFails(getDoc(doc(guest,'members','alice')));
+  await assertFails(useInvite(alice,'alice','alice',aliceInvite));
+  await assertFails(useInvite(guest,'guest','bob',aliceInvite));
+  await assertFails(useInvite(guest,'guest','alice',aliceInvite,{ points:50 }));
+  await assertFails(useInvite(guest,'guest','alice',aliceInvite,{ team:false }));
+  await assertSucceeds(useInvite(guest,'guest','alice',aliceInvite));
+  await assertFails(useInvite(guest,'guest','bob',bobInvite));
+  assert.equal((await getDoc(doc(alice,'members','alice'))).get('points'),5);
+  assert.equal((await getDoc(doc(guest,'members','guest'))).get('points'),0);
+  assert.equal((await getDoc(doc(guest,'leagueTeams','info-4'))).get('points'),5);
 });
 test('verified campus user can create an atomic zero-point private profile and membership',async () => {
   const db=user();
@@ -119,15 +157,23 @@ test('a new member cannot inject points or skip the paired profile',async () => 
   await assertFails(register(user(),'alice',999));
   await assertFails(setDoc(doc(user(),'members','alice'),memberData()));
 });
-test('profiles and donation receipts are private; the shared league contains no names or email',async () => {
+test('profiles, individual balances and referrals are private; only aggregate league scores can be listed',async () => {
   await register(user());
   const bob=user('bob');
   await assertFails(getDoc(doc(bob,'profiles','alice')));
   await assertFails(getDocs(collection(bob,'profiles','alice','donations')));
   await assertFails(getDocs(collection(user(),'profiles')));
-  const shared=(await getDocs(collection(bob,'members'))).docs[0].data();
-  assert.equal('email' in shared,false);
-  assert.equal('name' in shared,false);
+  await assertFails(getDoc(doc(bob,'members','alice')));
+  await assertFails(getDocs(collection(bob,'members')));
+  await assertSucceeds(getDoc(doc(user(),'members','alice')));
+  await assertSucceeds(getDocs(collection(admin(),'members')));
+  const total = { degreeId:'info', year:4, points:0 };
+  await env.withSecurityRulesDisabled(ctx => setDoc(doc(ctx.firestore(),'leagueTeams','info-4'),total));
+  assert.deepEqual((await getDocs(collection(bob,'leagueTeams'))).docs[0].data(), total);
+  await assertFails(setDoc(doc(bob,'leagueTeams','info-4'),{ ...total,points:5 }));
+  await assertFails(updateDoc(doc(user(),'members','alice'),{ referralPoints:5 }));
+  await assertFails(setDoc(doc(user(),'referralLinks','new'),{ inviterUid:'alice',campaignId:'campus' }));
+  await assertFails(getDocs(collection(admin(),'exportAudits')));
 });
 test('a verified client cannot invent points or swap degree after registration',async () => {
   const db=user(); await register(db);
@@ -163,7 +209,7 @@ test('all four years can register and students in the same degree and year share
     await assertSucceeds(batch.commit());
   }
   await register(user());
-  const members=(await getDocs(collection(user(),'members'))).docs.map(d=>d.data());
+  const members=(await getDocs(collection(admin(),'members'))).docs.map(d=>d.data());
   assert.equal(members.filter(m=>m.yearKey==='info-4').length,2);
   assert.equal(new Set(members.map(m=>m.yearKey)).size,4);
   assert.ok(members.every(m=>!('classKey' in m) && !('group' in m)));
@@ -240,7 +286,7 @@ test('REST migration removes A/B fields without losing counters, receipts or boo
   assert.deepEqual(planMigration((await rest('/profiles')).documents,(await rest('/members')).documents),[]);
   const db=user();
   for (const uid of ['alice','bob']) {
-    const member=(await getDoc(doc(db,'members',uid))).data();
+    const member=(await getDoc(doc(admin(),'members',uid))).data();
     assert.equal(member.points,315);
     assert.equal(member.donationCount,2);
     assert.equal(member.year,4);

@@ -36,6 +36,7 @@ El panell permet gestionar campanyes, reserves, cens i emissió de codis despré
 
 - [Operació de Firebase](docs/FIREBASE.md)
 - [Esquema de Firestore](docs/DATABASE_SCHEMA.md)
+- [Referits, exportacions i desplegament de la v1.1](docs/REFERRALS_AND_EXPORTS.md)
 - [Identitat visual i fonts dels logotips](docs/IDENTITAT_VISUAL.md)
 
 ## Obrir i compilar
@@ -66,7 +67,8 @@ firebase emulators:exec --only firestore --project demo-bloodbag "npm --prefix b
 Per a les proves Android, inicia un Android Emulator i executa:
 
 ```powershell
-firebase emulators:start --only auth,firestore --project demo-bloodbag
+npm --prefix functions install
+firebase emulators:start --only auth,firestore,functions --project demo-bloodbag
 ```
 
 En un altre terminal, selecciona explícitament l’emulador, sobretot si tens un mòbil físic connectat:

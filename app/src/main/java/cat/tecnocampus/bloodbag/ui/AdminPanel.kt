@@ -2,6 +2,7 @@ package cat.tecnocampus.bloodbag.ui
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -22,6 +23,7 @@ import java.time.ZoneId
 
 @Composable fun AdminPanel(data: FirebaseSnapshot, onSave: suspend (CampaignDraft) -> Unit,
     onCensus: suspend (String,Int) -> Unit, onIssue: suspend (String,String) -> IssuedQr,
+    onExport: suspend (Boolean, String, String) -> ByteArray,
     onSignOut: () -> Unit) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
@@ -51,8 +53,10 @@ import java.time.ZoneId
     CloudPage {
         Pill("ADMINISTRACIÓ · ACCÉS AUTORITZAT")
         CloudHeading("Organitzem el nostre impacte.","Campanyes, reserves i validació de donacions del campus.")
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("Resum","Campanyes","Validació").forEachIndexed { i,title -> FilterChip(tab == i,{ tab = i; message = null },label = { Text(title,fontSize = 11.sp) }) }
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("Resum","Campanyes","Validació","Exportacions").forEachIndexed { i,title ->
+                FilterChip(tab == i,{ tab = i; message = null },enabled = !busy,label = { Text(title,fontSize = 11.sp) })
+            }
         }
         (message ?: data.error)?.let { Text(it,color = CampusAccent,fontSize = 13.sp) }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -82,7 +86,8 @@ import java.time.ZoneId
             }
             1 -> {
                 ActionButton("Crea una campanya",{ campaign = null; editing = true; message = null },enabled = !busy,icon = Symbol.Calendar)
-                if (data.campaigns.isEmpty()) Text("Crea la primera campanya del campus.",color = Muted)
+                if (data.campaignsUnavailable) Text("No es poden consultar les campanyes.", color = CampusAccent)
+                else if (data.campaigns.isEmpty()) Text("Crea la primera campanya del campus.",color = Muted)
                 data.campaigns.forEach { c -> Panel {
                     Pill(if (c.published) "PUBLICADA" else "ESBORRANY",if (c.published) Mint else CampusTint,if (c.published) Green else CampusAccent)
                     Text(c.title,fontSize = 19.sp,fontWeight = FontWeight.Medium)
@@ -113,6 +118,7 @@ import java.time.ZoneId
                     enabled = !busy && confirmed && selectedUid.isNotBlank() && selectedCampaign.isNotBlank(),icon = Symbol.Check)
                 Text("L’estudiant escaneja aquest QR des del seu compte. El codi és personal, caduca i només compta una vegada per campanya.",fontSize = 12.sp,color = Muted)
             }
+            3 -> AdminExports(onExport) { locked -> busy = locked }
         }
         OutlinedButton(onSignOut,Modifier.fillMaxWidth(),enabled = !busy) { Text("Tanca la sessió d’administració") }
     }

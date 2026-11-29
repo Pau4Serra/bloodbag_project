@@ -20,8 +20,10 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cat.tecnocampus.bloodbag.BuildConfig
 import cat.tecnocampus.bloodbag.data.*
 import cat.tecnocampus.bloodbag.domain.AccountValidation
+import cat.tecnocampus.bloodbag.domain.InvitationLinks
 import cat.tecnocampus.bloodbag.domain.ProfileStatus
 import cat.tecnocampus.bloodbag.domain.ProfileState
 import cat.tecnocampus.bloodbag.domain.QrTokens
@@ -34,7 +36,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-@Composable fun ConnectedApp(repository: FirebaseRepository) {
+@Composable fun ConnectedApp(repository: FirebaseRepository, invitation: String? = null, onInvitationUsed: (String) -> Unit = {}) {
     var user by remember { mutableStateOf(repository.auth.currentUser) }
     var authReady by remember { mutableStateOf(false) }
     DisposableEffect(repository) {
@@ -44,10 +46,10 @@ import java.util.Locale
     }
     // Navigation, dialogs, role and transient account data must never leak into another session.
     if (!authReady) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = CampusAccent) }
-    else key(user?.uid) { ConnectedSession(repository, user) }
+    else key(user?.uid) { ConnectedSession(repository, user, invitation, onInvitationUsed) }
 }
 
-@Composable private fun ConnectedSession(repository: FirebaseRepository, user: FirebaseUser?) {
+@Composable private fun ConnectedSession(repository: FirebaseRepository, user: FirebaseUser?, invitation: String?, onInvitationUsed: (String) -> Unit) {
     var verified by remember { mutableStateOf(user?.isEmailVerified == true) }
     val data by repository.snapshot.collectAsState()
     var busy by remember { mutableStateOf(false) }
@@ -63,6 +65,12 @@ import java.util.Locale
     var roleError by remember { mutableStateOf<String?>(null) }
     var roleRetry by remember { mutableIntStateOf(0) }
     var personalQr by remember { mutableStateOf(false) }
+    var inviteCodeDialog by rememberSaveable { mutableStateOf(false) }
+    var manualInvitation by rememberSaveable { mutableStateOf<String?>(null) }
+    var inviteRetry by remember { mutableIntStateOf(0) }
+    var inviteFailed by remember { mutableStateOf(false) }
+    var invitedCampaign by rememberSaveable { mutableStateOf<String?>(null) }
+    var sharedInvitation by remember { mutableStateOf<SharedInvitation?>(null) }
     val scope = rememberCoroutineScope()
     fun perform(action: suspend () -> Unit) {
         if (busy) return
@@ -83,6 +91,31 @@ import java.util.Locale
             catch (e: Exception) { roleError = firebaseMessage(e) }
         }
         roleReady = true
+    }
+    val pendingInvitation = invitation ?: manualInvitation
+    val canAcceptInvitation = verified && roleReady && !admin && data.ownerUid == user?.uid &&
+        data.profileState.status == ProfileStatus.READY
+    LaunchedEffect(pendingInvitation, canAcceptInvitation, inviteRetry) {
+        if (!canAcceptInvitation || pendingInvitation == null) return@LaunchedEffect
+        inviteFailed = false
+        try {
+            val result = repository.acceptInvitation(pendingInvitation)
+            invitedCampaign = result.campaignId
+            if (invitedCampaign != null) page = 2
+            message = when (result.status) {
+                "accepted" -> "Invitació utilitzada. La persona que t'ha convidat ha sumat 5 punts."
+                "already" -> "El teu compte ja ha utilitzat una invitació per a aquesta campanya."
+                "self" -> "Has obert la teva invitació. Ja ets a la campanya."
+                else -> "Aquesta invitació ja no està disponible."
+            }
+            manualInvitation = null
+            onInvitationUsed(pendingInvitation)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            inviteFailed = true
+            message = firebaseMessage(error)
+        }
     }
     BackHandler(codeDialog || selectedCampaign != null || page != 0) {
         if (codeDialog) codeDialog = false else if (selectedCampaign != null) selectedCampaign = null else page = 0
@@ -114,7 +147,11 @@ import java.util.Locale
             (message ?: data.error)?.let { text ->
                 Row(Modifier.fillMaxWidth().background(CampusTint).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(text, Modifier.weight(1f), color = CampusBlack, fontSize = 12.sp, lineHeight = 18.sp)
-                    TextButton({ message = null; if (data.error != null) repository.listen(admin) }) { Text(if (data.error != null) "Reintenta" else "Tanca", fontSize = 10.sp) }
+                    TextButton({
+                        message = null
+                        if (inviteFailed) inviteRetry++
+                        else if (data.error != null) repository.listen(admin)
+                    }) { Text(if (inviteFailed || data.error != null) "Reintenta" else "Tanca", fontSize = 10.sp) }
                 }
             }
             when {
@@ -142,19 +179,32 @@ import java.util.Locale
                     ActionButton("Tanca la sessió",{ repository.signOut() })
                 }
                 admin && data.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = CampusAccent) }
-                admin -> AdminPanel(data,repository::saveCampaign,repository::setCensus,repository::issueQr,{ repository.signOut(); page = 0 })
+                admin -> AdminPanel(data,repository::saveCampaign,repository::setCensus,repository::issueQr,repository::exportData,{ repository.signOut(); page = 0 })
                 data.profileState.status != ProfileStatus.READY -> ProfileGate(data.profileState, { repository.listen(false) }, { repository.signOut() }) {
                     CloudCreateProfile(data.degrees, busy, { name, degree, year -> perform { repository.createProfile(name,degree,year) } }, { repository.signOut() })
                 }
                 else -> when (page) {
-                    0 -> CloudHome(data, current.uid, { page = 2 }, { code = ""; codeDialog = true })
-                    1 -> CloudLeague(data, current.uid)
-                    2 -> CloudDonate(data, { selectedCampaign = it; selectedSlot = null }, { cancelDialog = true }, { code = ""; codeDialog = true })
-                    3 -> CloudProfile(data, current.uid, { repository.signOut(); message = null; page = 0 }, onQr = { personalQr = true })
+                    0 -> CloudHome(data, { page = 2 }, { code = ""; codeDialog = true })
+                    1 -> CloudLeague(data) { repository.listen(false) }
+                    2 -> CloudDonate(data, { selectedCampaign = it; selectedSlot = null }, { cancelDialog = true },
+                        { code = ""; codeDialog = true }, invitedCampaign, onRetry = { repository.listen(false) })
+                    3 -> CloudProfile(data, { repository.signOut(); message = null; page = 0 }, onQr = { personalQr = true }, onShare = { campaign ->
+                        perform {
+                            val invitationCode = repository.createInvitation(campaign.id)
+                            sharedInvitation = SharedInvitation(campaign, InvitationLinks.url(invitationCode, BuildConfig.INVITATION_ORIGIN))
+                        }
+                    }, onInviteCode = { inviteCodeDialog = true }, busy = busy, onRetry = { repository.listen(false) })
                 }
             }
         }
     }
+    sharedInvitation?.let { ShareInvitationDialog(it) { sharedInvitation = null } }
+    if (inviteCodeDialog) InvitationCodeDialog(pendingInvitation.orEmpty(), onAccept = { entered ->
+        invitation?.let(onInvitationUsed)
+        manualInvitation = entered
+        inviteRetry++
+        inviteCodeDialog = false
+    }, onClose = { inviteCodeDialog = false })
     val scanCode = rememberQrScanner(onResult = { raw ->
         runCatching { QrTokens.code(raw) }.onSuccess { code = it; codeDialog = true; message = null }.onFailure { message = it.message }
     },onCancelled = { message = "Lectura cancel·lada. Pots introduir el codi manualment." })
@@ -267,8 +317,8 @@ import java.util.Locale
         }
     }
 }
-@Composable internal fun CloudHome(data: FirebaseSnapshot, uid: String, onDonate: () -> Unit, onCode: () -> Unit) {
-    val mine = data.members.firstOrNull { it.uid == uid }
+@Composable internal fun CloudHome(data: FirebaseSnapshot, onDonate: () -> Unit, onCode: () -> Unit) {
+    val mine = data.member
     val profile = requireNotNull(data.profile)
     CloudPage {
         CloudHeading("Hola, ${profile.name.substringBefore(' ')}!", "${profile.yearLabel} · ${data.degrees.firstOrNull { it.id == profile.degreeId }?.name.orEmpty()}")
@@ -279,40 +329,46 @@ import java.util.Locale
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Panel(Modifier.weight(1f)) { Text("ELS TEUS PUNTS", fontSize = 9.sp, color = Muted, fontWeight = FontWeight.Bold); Text("${mine?.points ?: 0}", fontSize = 37.sp, fontWeight = FontWeight.Bold); Text("Per al teu equip", fontSize = 11.sp, color = Muted) }
-            Panel(Modifier.weight(1f)) { Text("EL CAMPUS SUMA", fontSize = 9.sp, color = Muted, fontWeight = FontWeight.Bold); Text("${data.members.sumOf { it.donationCount }}", fontSize = 37.sp, fontWeight = FontWeight.Bold); Text("Donacions validades", fontSize = 11.sp, color = Muted) }
+            Panel(Modifier.weight(1f)) { Text("ELS TEUS REFERITS", fontSize = 9.sp, color = Muted, fontWeight = FontWeight.Bold); Text("${mine?.referralPoints ?: 0}", fontSize = 37.sp, fontWeight = FontWeight.Bold); Text("Punts d'invitació", fontSize = 11.sp, color = Muted) }
         }
         ActionButton("Tinc un codi de donació", onCode, icon = Symbol.Code)
-        SectionTitle("La propera parada")
-        data.campaigns.firstOrNull()?.let { campaign -> LiveCampaignCard(campaign, onDonate) }
-            ?: EmptyCard("La propera campanya encara no té data.", "Quan l’organització la publiqui, la trobaràs aquí.")
-        Text("Els punts s’actualitzen quan es valida una donació. Reservar una franja no dona punts.", color = Muted, fontSize = 11.sp, lineHeight = 17.sp)
+        if (!data.campaignsUnavailable) {
+            SectionTitle("La propera parada")
+            data.campaigns.firstOrNull()?.let { campaign -> LiveCampaignCard(campaign, onDonate) }
+                ?: EmptyCard("La propera campanya encara no té data.", "Quan l'organització la publiqui, la trobaràs aquí.")
+        }
+        Text("La lliga suma els punts per donacions validades i invitacions utilitzades.", color = Muted, fontSize = 11.sp, lineHeight = 17.sp)
     }
 }
-@Composable internal fun CloudLeague(data: FirebaseSnapshot, uid: String) {
+@Composable internal fun CloudLeague(data: FirebaseSnapshot, onRetry: () -> Unit) {
     var byYear by rememberSaveable { mutableStateOf(false) }
-    val mine = data.members.firstOrNull { it.uid == uid }
+    val mine = data.member
     CloudPage {
         CloudHeading("La competició\nque ens uneix.", "Graus i cursos que comparteixen una mateixa causa.")
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             FilterChip(!byYear,{ byYear = false }, label = { Text("Per graus") })
             FilterChip(byYear,{ byYear = true }, label = { Text("Per cursos") })
         }
-        if (data.members.isEmpty()) EmptyCard("La lliga comença amb vosaltres.", "Encara no hi ha equips inscrits.")
+        if (data.leagueUnavailable) Panel {
+            Text("No es pot carregar la classificació del campus.", color = Muted)
+            TextButton(onRetry) { Text("Reintenta") }
+        }
+        else if (data.league.isEmpty()) EmptyCard("Encara no hi ha resultats.", "Els totals dels equips apareixeran aquí.")
         else if (byYear) {
             InfoLine(Symbol.Info,"Cada equip reuneix tot l’alumnat d’un mateix grau i curs. La classificació suma els seus punts totals.")
-            val rows = data.members.groupBy { it.yearKey }.entries.sortedWith(compareByDescending<Map.Entry<String,List<LiveMember>>> { it.value.sumOf { m -> m.points } }.thenBy { it.key })
+            val rows = data.league.sortedWith(compareByDescending<LiveTeam> { it.points }.thenBy { it.yearKey })
             rows.forEachIndexed { index,row ->
-                val degree = data.degrees.firstOrNull { it.id == row.value.first().degreeId }
-                Panel(color = if (row.key == mine?.yearKey) CampusTint else Color.White) {
+                val degree = data.degrees.firstOrNull { it.id == row.degreeId }
+                Panel(color = if (row.yearKey == mine?.yearKey) CampusTint else Color.White) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("${index+1}", Modifier.width(30.dp), color = CampusAccent, fontWeight = FontWeight.Bold)
-                        Column(Modifier.weight(1f)) { Text(yearLabel(row.value.first().year), fontWeight = FontWeight.Bold, fontSize = 14.sp); Text(degree?.name.orEmpty(), color = Muted, fontSize = 11.sp) }
-                        Text("${row.value.sumOf { it.points }}", fontWeight = FontWeight.Bold, fontSize = 21.sp, color = CampusAccent)
+                        Column(Modifier.weight(1f)) { Text(yearLabel(row.year), fontWeight = FontWeight.Bold, fontSize = 14.sp); Text(degree?.name.orEmpty(), color = Muted, fontSize = 11.sp) }
+                        Text("${row.points}", fontWeight = FontWeight.Bold, fontSize = 21.sp, color = CampusAccent)
                     }
                 }
             }
         } else {
-            val totals = data.members.groupBy { it.degreeId }.map { (id,members) -> (data.degrees.firstOrNull { it.id == id } ?: LiveDegree(id,id,0)) to members.sumOf { it.points } }
+            val totals = data.league.groupBy { it.degreeId }.map { (id,teams) -> (data.degrees.firstOrNull { it.id == id } ?: LiveDegree(id,id,0)) to teams.sumOf { it.points } }
             val completeCensus = totals.all { it.first.enrolled > 0 }
             if (!completeCensus) InfoLine(Symbol.Info,"La classificació ponderada estarà disponible quan l’organització incorpori el cens oficial. De moment es mostren els punts totals.")
             val sorted = if (completeCensus) totals.sortedByDescending { it.second.toDouble()/it.first.enrolled } else totals.sortedBy { it.first.name }
@@ -327,7 +383,8 @@ import java.util.Locale
         Text("La lliga comparteix els punts dels equips. Els noms, correus i historials individuals són privats.", fontSize = 11.sp, color = Muted, lineHeight = 17.sp)
     }
 }
-@Composable internal fun CloudDonate(data: FirebaseSnapshot, onBook: (LiveCampaign) -> Unit, onCancel: () -> Unit, onCode: () -> Unit) {
+@Composable internal fun CloudDonate(data: FirebaseSnapshot, onBook: (LiveCampaign) -> Unit, onCancel: () -> Unit, onCode: () -> Unit,
+    invitedCampaign: String? = null, onRetry: () -> Unit) {
     CloudPage {
         CloudHeading("Troba el teu moment.", "Campanyes publicades per l’organització al campus.")
         data.reservation?.let { reservation -> Panel(color = Mint) {
@@ -336,8 +393,16 @@ import java.util.Locale
             Text("Franja: ${reservation.slot} h", color = Green)
             TextButton(onCancel) { Text("Cancel·la la reserva", color = Green) }
         } }
-        if (data.campaigns.isEmpty()) EmptyCard("Encara no hi ha campanyes publicades.", "Quan l’organització publiqui una campanya, hi trobaràs les dates i les franges disponibles.")
-        data.campaigns.forEach { LiveCampaignCard(it, { onBook(it) }, data.reservation == null) }
+        if (data.campaignsUnavailable) Panel {
+            Text("No es poden consultar les campanyes.", color = Muted)
+            TextButton(onRetry) { Text("Reintenta") }
+        } else {
+            if (data.campaigns.isEmpty()) EmptyCard("Encara no hi ha campanyes publicades.", "Quan l'organització publiqui una campanya, hi trobaràs les dates i les franges disponibles.")
+            data.campaigns.sortedByDescending { it.id == invitedCampaign }.forEach {
+                if (it.id == invitedCampaign) SectionTitle("Campanya de la invitació")
+                LiveCampaignCard(it, { onBook(it) }, data.reservation == null)
+            }
+        }
         ActionButton("Valida una donació",onCode,icon = Symbol.Code)
     }
 }
@@ -349,9 +414,10 @@ import java.util.Locale
         ActionButton(if (enabled) "Tria una franja" else "Ja tens una reserva activa",onClick, enabled = enabled)
     }
 }
-@Composable internal fun CloudProfile(data: FirebaseSnapshot, uid: String, onSignOut: () -> Unit, onQr: () -> Unit = {}) {
+@Composable internal fun CloudProfile(data: FirebaseSnapshot, onSignOut: () -> Unit, onQr: () -> Unit,
+    onShare: (LiveCampaign) -> Unit, onInviteCode: () -> Unit, busy: Boolean, onRetry: () -> Unit) {
     val profile = data.profile!!
-    val member = data.members.firstOrNull { it.uid == uid }
+    val member = data.member
     CloudPage {
         CloudHeading(profile.name,"${profile.yearLabel} · ${data.degrees.firstOrNull { it.id == profile.degreeId }?.name.orEmpty()}")
         Pill("CORREU VERIFICAT",Mint,Green)
@@ -361,6 +427,22 @@ import java.util.Locale
             Text("${member?.points ?: 0} punts solidaris",fontSize = 27.sp,fontWeight = FontWeight.Bold)
             val count = member?.donationCount ?: 0
             Text(if (count == 1) "1 donació validada" else "$count donacions validades",color = Muted,fontSize = 13.sp)
+            Text("${member?.referralPoints ?: 0} punts per invitacions",color = Muted,fontSize = 13.sp)
+        }
+        Panel {
+            SectionTitle("Convida algú a donar sang")
+            if (data.campaignsUnavailable) {
+                Text("No es poden consultar les campanyes.", color = Muted, fontSize = 13.sp)
+                TextButton(onRetry, enabled = !busy) { Text("Reintenta") }
+            } else if (data.campaigns.isEmpty()) {
+                Text("Podràs compartir una invitació quan hi hagi una campanya publicada i vigent.", color = Muted, fontSize = 13.sp)
+            } else {
+                data.campaigns.forEach { campaign ->
+                    Text(campaign.title, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    ActionButton("Comparteix", { onShare(campaign) }, enabled = !busy, icon = Symbol.Share)
+                }
+            }
+            TextButton(onInviteCode, enabled = !busy) { Text("Tinc un codi d'invitació") }
         }
         SectionTitle("El teu historial")
         if (data.donations.isEmpty()) EmptyCard("Tot comença amb un primer gest.","Encara no tens donacions validades en aquest compte.")
