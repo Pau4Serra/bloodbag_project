@@ -71,7 +71,7 @@ The document ID is the Firebase Authentication UID. Client updates and deletes a
 | `lastClaimId` | string | Initially `""`; then a 64-character lowercase SHA-256 hash |
 | `updatedAt` | timestamp | Server time of creation or redemption |
 
-Team identifiers cannot be changed by the client. A Cloud Function recalculates `leagueTeams/{yearKey}` from these counters. All students in the same degree and year share a team regardless of their former A/B group. Degree rankings use the official degree census when available. Year rankings use total points without a year census.
+Team identifiers cannot be changed by the client. The current Android application updates `leagueTeams/{yearKey}` atomically with donation and referral points. All students in the same degree and year share a team regardless of their former A/B group. Degree rankings use the official degree census when available. Year rankings use total points without a year census.
 
 ### `degrees/{degreeId}` — degree catalogue
 
@@ -119,7 +119,7 @@ The UID document key permits at most one reservation document per account, not o
 
 The document ID is the lowercase, 64-character SHA-256 hash of the random token. The plaintext token is not stored in Firestore. Expiration is checked on redemption, not represented by an `expired` status. No automatic TTL policy is defined in the checked-in index configuration.
 
-The app caps expiry at the earlier of campaign end or seven days; rules enforce the seven-day limit but do not require expiry before campaign end. The CLI helper uses a seven-day expiry. Point values represent 100 base points, optionally +50 for a first donation and +15 for a matching reservation. Rules validate the allowed total and atomic accounting, but trust the authorized issuer to choose the correct bonuses.
+The app caps expiry at the earlier of campaign end or seven days; rules enforce the seven-day limit but do not require expiry before campaign end. Point values represent 100 base points, optionally +50 for a first donation and +15 for a matching reservation. Rules validate the allowed total and atomic accounting, but trust the authorized issuer to choose the correct bonuses.
 
 ### `profiles/{uid}/donations/{campaignId}` — immutable receipt
 
@@ -166,6 +166,6 @@ All client deletes and unspecified paths are denied. Passwords and custom claims
 
 The former profile `group` and `classKey` fields and member `classKey` field are removed. Profiles retain their existing `year` and gain `yearKey`; members gain both `year` and `yearKey`. No points are transferred between documents: the UI sums the existing member counters by the new year key. For example, `inf-2-A` and `inf-2-B` both become `inf-2`.
 
-`tools/firestore-year-migration.cjs` defaults to a dry run, validates profile/member pairs, backs up original documents locally before applying, and atomically updates each pair using document-version preconditions. It preserves balances, timestamps, receipts, reservations and codes. The new rules reject old grouping fields on registration and disallow client changes to degree/year affiliation. Existing installations must update to register new students.
+The former JavaScript migration helper has been removed from the repository. Any administrative migration must validate profile/member pairs, back up the original documents, preserve balances, timestamps, receipts, reservations and codes, and use document-version preconditions to avoid overwriting concurrent changes. The rules reject old grouping fields on registration and disallow client changes to degree/year affiliation. Existing installations must update to register new students.
 
 See [Firebase operations](FIREBASE.md) for the migration/deployment order, setup and emulator tests.
